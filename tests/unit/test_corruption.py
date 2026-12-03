@@ -67,14 +67,12 @@ def test_photo_tags_follow_the_corrupted_face():
     assert shared == {("personal", 1, 10), ("personal", 2, 10)}
 
 
-def test_run_corruption_catches_wrong_tags_on_a_clean_library(db_helpers, tmp_settings):
-    h = db_helpers
-    syno = 0
-    photo = 0
-    for pk, vec in [(_A, [1.0, 0.0, 0.0, 0.0]), (_B, [0.0, 1.0, 0.0, 0.0]),
-                    (_C, [0.0, 0.0, 1.0, 0.0])]:
+def _tagged_library(h, faces_by_person):
+    """Each face correctly tagged, alone on its own photo."""
+    syno = photo = 0
+    for pk, vecs in faces_by_person.items():
         h.insert_person(*pk, f"P{pk[1]}")
-        for _ in range(6):
+        for vec in vecs:
             h.insert_photo("personal", photo)
             fid = h.insert_face("personal", photo, 100, 100, 200, 200)
             h.insert_embedding(fid, "arcface", vec)
@@ -84,7 +82,12 @@ def test_run_corruption_catches_wrong_tags_on_a_clean_library(db_helpers, tmp_se
             photo += 1
     h.commit()
 
-    metrics = corruption.run_corruption(h.conn, tmp_settings, fraction=0.2, seed=3)
+
+def test_run_corruption_catches_wrong_tags_on_a_clean_library(db_helpers, tmp_settings):
+    _tagged_library(db_helpers, {pk: [vec] * 6 for pk, vec in [
+        (_A, [1.0, 0.0, 0.0, 0.0]), (_B, [0.0, 1.0, 0.0, 0.0]), (_C, [0.0, 0.0, 1.0, 0.0])]})
+
+    metrics = corruption.run_corruption(db_helpers.conn, tmp_settings, fraction=0.2, seed=3)
 
     assert metrics["baseline_listed_reassigns"] == 0
     for mode in corruption.MODES:
@@ -93,3 +96,24 @@ def test_run_corruption_catches_wrong_tags_on_a_clean_library(db_helpers, tmp_se
         assert m["recall"] == 1.0
         assert m["new_false_alarms"] == 0
         assert m["misdirected"] == 0
+
+
+def _spread(person, face):
+    vec = [0.0] * 9
+    vec[person], vec[3 + face] = 1.0, 0.6
+    return vec
+
+
+def test_reassigns_below_the_confidence_floor_drop_out(db_helpers, tmp_settings):
+    # Two faces of one person agree at 1/1.36 ≈ 0.74. Two wrong tags leave every cluster
+    # mapped, wherever they land, so each reassign carries that confidence.
+    _tagged_library(db_helpers, {pk: [_spread(p, f) for f in range(6)]
+                                 for p, pk in enumerate((_A, _B, _C))})
+
+    metrics = corruption.run_corruption(db_helpers.conn, tmp_settings, fraction=0.1, seed=3)
+
+    for mode in corruption.MODES:
+        m = metrics[mode]
+        assert m["recall"] == 1.0
+        assert m["precision_at_0.70"] == m["recall_at_0.70"] == 1.0
+        assert (m["precision_at_0.75"], m["recall_at_0.75"]) == (None, 0.0)
