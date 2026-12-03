@@ -2,7 +2,8 @@
 
 Reclusters in-memory via ``crossref._crossref_core`` — never writes
 ``cluster_runs`` rows. Metrics: recovery precision/recall on masked pairs,
-pairwise F1, BCubed precision/recall/F, and a merge false-positive count.
+precision/coverage per confidence floor, pairwise F1, BCubed precision/recall/F,
+and a merge false-positive count.
 """
 
 from __future__ import annotations
@@ -17,6 +18,15 @@ from ..db import Connection
 
 from ..cluster import crossref, graph
 from ..config import Settings
+
+THRESHOLDS = tuple(t / 100 for t in range(50, 100, 5))
+
+
+def by_confidence(scored: list[tuple[float, bool]]):
+    """Per floor: its key suffix, precision, and the predictions and right ones at or above it."""
+    for t in THRESHOLDS:
+        kept = [right for confidence, right in scored if confidence >= t]
+        yield f"{t:.2f}", (sum(kept) / len(kept) if kept else None), len(kept), sum(kept)
 
 
 def _stratified_mask(
@@ -125,19 +135,22 @@ def run_holdout(
     present = {int(f) for f in face_ids.tolist()}
 
     # Recovery on masked pairs.
-    total = correct = predicted = 0
+    total = 0
+    scored: list[tuple[float, bool]] = []
     for fid in masked:
         if fid not in present:
             continue
         total += 1
         pred = result.predicted_person.get(fid)
-        if pred is None:
-            continue
-        predicted += 1
-        if pred == full_labels[fid]:
-            correct += 1
+        if pred is not None:
+            scored.append((result.predicted_confidence[fid], pred == full_labels[fid]))
+    correct = sum(right for _, right in scored)
     recovery_recall = correct / total if total else 1.0
-    recovery_precision = correct / predicted if predicted else 1.0
+    recovery_precision = correct / len(scored) if scored else 1.0
+    floors = {}
+    for floor, precision, kept, _ in by_confidence(scored):
+        floors[f"precision_at_{floor}"] = precision
+        floors[f"coverage_at_{floor}"] = kept / total if total else None
 
     clustering_metrics = _pairwise_and_bcubed(face_ids, result.labels, full_labels)
 
@@ -148,6 +161,7 @@ def run_holdout(
         "n_masked": total,
         "recovery_precision": recovery_precision,
         "recovery_recall": recovery_recall,
+        **floors,
         **clustering_metrics,
         "merge_false_positives": merge_fp,
         "edge_threshold": settings.clustering.edge_threshold,
