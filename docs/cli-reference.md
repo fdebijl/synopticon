@@ -168,6 +168,15 @@ The one exception is `merge_named` (joining two already-named people): every suc
 ### `eval holdout`
 Mask a fraction of known labels, group the faces again, and measure recovery.
 
+`recovery_precision` counts every prediction whatever its confidence,
+so it cannot show where a similarity floor such as `[crossref] assign_sim` belongs.
+For each floor from 0.50 to 0.95 in steps of 0.05,
+`precision_at_<floor>` is the share of predictions at or above it that are right
+(`null` if none reach it),
+and `coverage_at_<floor>` the share of masked faces they cover.
+A prediction's confidence is the one its proposal would carry,
+whether it comes from the face's cluster or from its nearest person.
+
 | Option | Default | Description |
 |---|---|---|
 | `--mask-fraction FLOAT` | `0.2` | Fraction of known labels to mask. |
@@ -176,6 +185,9 @@ Mask a fraction of known labels, group the faces again, and measure recovery.
 ### `eval corrupt`
 Measure how well wrong Synology tags are caught. Moves a sample of correct tags to the wrong person, groups the faces again in memory, and reports how many come back as a reassign to the right person (`recall`), how many reassigns it raised were right (`precision`), and how many untouched tags got a reassign they did not get without the corruption (`new_false_alarms`). `baseline_listed_reassigns` counts the reassigns already proposed without any corruption — some of them are Synology's own mistakes. Never writes to the database or the NAS. Worth running before approving reassigns in bulk, since the `[crossref]` defaults were tuned on a single library.
 
+`precision_at_<floor>` and `recall_at_<floor>` repeat `precision` and `recall`
+for only the reassigns whose confidence reaches the floor, 0.50 to 0.95 as in `eval holdout`.
+
 | Option | Default | Description |
 |---|---|---|
 | `--fraction FLOAT` | `0.05` | Share of correct tags to move to the wrong person. |
@@ -183,7 +195,8 @@ Measure how well wrong Synology tags are caught. Moves a sample of correct tags 
 | `--mode TEXT` | `both` | Who the wrong person is: `random`, `lookalike` (the most similar other person), or `both`. |
 
 ### `eval grid`
-Grid-search tunables; writes `eval_grid.csv` under `storage.data_dir`.
+Grid-search tunables; writes `eval_grid.csv` under `storage.data_dir`,
+one row of `eval holdout` metrics per combination, the per-floor ones included.
 
 | Argument / Option | Default | Description |
 |---|---|---|

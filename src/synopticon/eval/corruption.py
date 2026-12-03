@@ -17,6 +17,7 @@ import numpy as np
 from ..cluster import crossref, graph
 from ..config import Settings
 from ..db import Connection
+from .holdout import by_confidence
 
 PersonKey = crossref.PersonKey
 MODES = ("random", "lookalike")
@@ -123,13 +124,13 @@ def run_corruption(
     known = crossref.load_known_persons(conn)
 
     def run(lm, photos):
-        return _reassigns(crossref._crossref_core(
+        return crossref._crossref_core(
             face_ids, X, labels, lm, settings, face_meta, photos,
             syno_face_ids=syno_face_ids, known_persons=known,
-        ))
+        )
 
     candidates = [f for f, pk in label_map.items() if pk in known and f in syno_face_ids]
-    baseline = run(label_map, person_photos)
+    baseline = _reassigns(run(label_map, person_photos))
     metrics: dict = {
         "n_faces": int(face_ids.shape[0]),
         "n_candidates": len(candidates),
@@ -140,7 +141,8 @@ def run_corruption(
     for mode in modes:
         corrupted = corrupt(label_map, candidates, face_ids, X, known, fraction, seed, mode)
         lm = {**label_map, **corrupted}
-        found = run(lm, _photos_after(person_photos, label_map, corrupted, face_meta))
+        result = run(lm, _photos_after(person_photos, label_map, corrupted, face_meta))
+        found = _reassigns(result)
 
         caught = {f for f in corrupted if found.get(f, (None,))[0] == label_map[f]}
         misdirected = {f for f in corrupted if f in found and f not in caught}
@@ -150,6 +152,13 @@ def run_corruption(
         }
         raised = len(caught) + len(misdirected) + len(false_alarms)
         n = len(corrupted)
+        confidence = {r["payload"]["face_id"]: r["confidence"] for r in result.reassigns}
+        floors = {}
+        for floor, precision, _, right in by_confidence(
+            [(confidence[f], f in caught) for f in caught | misdirected | false_alarms]
+        ):
+            floors[f"precision_at_{floor}"] = precision
+            floors[f"recall_at_{floor}"] = right / n if n else None
         metrics[mode] = {
             "corrupted": n,
             "caught": len(caught),
@@ -159,6 +168,7 @@ def run_corruption(
             "new_false_alarms": len(false_alarms),
             "recall": len(caught) / n if n else 1.0,
             "precision": len(caught) / raised if raised else 1.0,
+            **floors,
         }
     _print_table(metrics)
     return metrics
