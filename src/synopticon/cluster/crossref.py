@@ -226,6 +226,8 @@ class ClusterResult:
     merges: list[dict]
     # face_id -> mapped person of its cluster, else its nearest person
     predicted_person: dict[int, PersonKey]
+    # face_id -> the confidence its assign carries, proposed or not; untagged faces only
+    predicted_confidence: dict[int, float]
     reassigns: list[dict] = field(default_factory=list)
 
 
@@ -267,6 +269,7 @@ def _crossref_core(
         clusters.setdefault(cid, ClusterInfo(cluster_id=cid, members=[])).members.append(pos)
 
     predicted_person: dict[int, PersonKey] = {}
+    predicted_confidence: dict[int, float] = {}
     incoherent: list[ClusterInfo] = []
 
     for cid, info in clusters.items():
@@ -299,8 +302,14 @@ def _crossref_core(
                     incoherent.append(info)
                     continue
                 info.mapped_person = top_pk
-                for fid in member_fids:
+                # The mean similarity to the tagged faces is the similarity to their mean.
+                tagged_mean = X[
+                    [p for p, f in zip(info.members, member_fids) if f in label_map]
+                ].mean(axis=0, dtype=np.float64)
+                for pos, fid in zip(info.members, member_fids):
                     predicted_person[fid] = top_pk
+                    if fid not in label_map:
+                        predicted_confidence[fid] = float(X[pos] @ tagged_mean)
 
     assigns: list[dict] = []
     new_persons: list[dict] = []
@@ -335,12 +344,10 @@ def _crossref_core(
         )
     for done, (cid, info) in enumerate(clusters.items()):
         emitter.progress("cluster.crossref", done, len(clusters))
-        labeled_positions = [p for p in info.members if int(face_ids[p]) in label_map]
 
         # --- assigns / low_confidence ---
-        if info.mapped_person is not None and labeled_positions:
+        if info.mapped_person is not None:
             p_space, p_id = info.mapped_person
-            lab_mat = X[labeled_positions]
             for pos in info.members:
                 fid = int(face_ids[pos])
                 if fid in label_map:
@@ -351,7 +358,7 @@ def _crossref_core(
                 photo_id = meta["photo_id"]
                 if (p_space, p_id, photo_id) in person_photos:
                     continue  # photo already tagged with this person
-                conf = float((X[pos] @ lab_mat.T).mean()) if lab_mat.shape[0] else 0.0
+                conf = predicted_confidence[fid]
                 payload = {
                     "face_id": fid,
                     "photo_id": photo_id,
@@ -521,7 +528,9 @@ def _crossref_core(
     )
     assigns.extend(nearest_assigns)
     reassigns.extend(nearest_reassigns)
-    predicted_person.update(nearest_predicted)
+    for fid, (pk, conf) in nearest_predicted.items():
+        predicted_person[fid] = pk
+        predicted_confidence[fid] = conf
 
     return ClusterResult(
         face_ids=face_ids,
@@ -532,6 +541,7 @@ def _crossref_core(
         merges=merges,
         predicted_person=predicted_person,
         reassigns=reassigns,
+        predicted_confidence=predicted_confidence,
     )
 
 
@@ -557,7 +567,7 @@ def _nearest_person(
     known_persons: set[PersonKey] | None,
     syno_face_ids: dict[int, int] | None = None,
     reassigned: set[int] = frozenset(),
-) -> tuple[list[dict], list[dict], dict[int, PersonKey]]:
+) -> tuple[list[dict], list[dict], dict[int, tuple[PersonKey, float]]]:
     """Attribute faces cluster mapping cannot reach straight to a known person.
 
     Each probe is scored against every person in its space by mean similarity
@@ -567,9 +577,9 @@ def _nearest_person(
     ``min_labeled`` tagged faces. Two kinds of probe:
 
     - an untagged face outside every mapped cluster — most of all a singleton —
-      becomes a ``low_confidence`` assign, and its prediction feeds
-      ``predicted_person`` (made before the already-tagged-photo filter, as for
-      clusters);
+      becomes a ``low_confidence`` assign, and its prediction and score feed
+      ``predicted_person`` and ``predicted_confidence`` (made before the
+      already-tagged-photo filter, as for clusters);
     - a tagged face (given ``syno_face_ids``) whose best person is not the one
       Synology gave it becomes a ``reassign``, which moves the existing face.
       That covers faces in Synology's unlisted persons and plainly wrong tags.
@@ -621,7 +631,7 @@ def _nearest_person(
     emitter.phase("cluster.nearest")
     total = sum(len(p) for p in probes.values())
     done = 0
-    predicted: dict[int, PersonKey] = {}
+    predicted: dict[int, tuple[PersonKey, float]] = {}
     best_by_photo: dict[tuple[str, int, PersonKey], dict] = {}
     for space, positions in sorted(probes.items()):
         persons = sorted(tagged[space])
@@ -660,7 +670,7 @@ def _nearest_person(
                 if current == pk or len(tagged[space][pk]) < cfg.min_labeled:
                     continue
                 if current is None:
-                    predicted[fid] = pk
+                    predicted[fid] = (pk, best)
                 meta = face_meta[fid]
                 if (pk[0], pk[1], meta["photo_id"]) in person_photos:
                     continue

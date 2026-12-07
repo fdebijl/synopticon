@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from synopticon.cluster import crossref
 from synopticon.config import load_settings
@@ -625,6 +626,20 @@ def test_already_tagged_photo_is_predicted_but_not_proposed():
 
     assert 7 not in _nearest(result)
     assert result.predicted_person[7] == _A
+
+
+@pytest.mark.parametrize("cluster", [0, 2], ids=["mapped_cluster", "nearest_person"])
+def test_predicted_face_carries_the_confidence_its_assign_would(cluster):
+    settings = load_settings()
+    face_ids, X, labels, lm, meta = _stranded_inputs([(7, [1, 0.3, 0, 0])], [cluster])
+    proposed = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
+    tagged = crossref._crossref_core(
+        face_ids, X, labels, lm, settings, meta, {("personal", 100, meta[7]["photo_id"])}
+    )
+
+    [assign] = [a for a in proposed.assigns if a["payload"]["face_id"] == 7]
+    assert proposed.predicted_confidence == {7: assign["confidence"]}
+    assert tagged.predicted_confidence == {7: assign["confidence"]}
 
 
 def test_one_proposal_per_person_per_photo():
