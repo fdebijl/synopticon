@@ -208,6 +208,7 @@ def test_nas_failure_is_502_not_500(client, respx_mock):
     [
         ("/api/quickmerger/name", {"person_id": 1, "name": "Alice"}),
         ("/api/quickmerger/hide", {"person_id": 1}),
+        ("/api/utilities/persons/unhide", {"space": "personal", "person_id": 1}),
         ("/api/quickmerger/merge", {"source_id": 1, "target_id": 2}),
     ],
 )
@@ -256,6 +257,38 @@ def test_hide_writes_show_false_and_mirrors(client, db, respx_mock):
     assert form["id"] == "[1]" and form["show"] == "false"
     row = db.execute("SELECT show FROM persons WHERE space='personal' AND id=1").fetchone()
     assert row["show"] == 0
+
+
+def test_unhide_updates_visibility_and_invalidates_worklist(client, db, respx_mock):
+    people = []
+    nas = _Nas(respx_mock, {"show": {"success": True}, "list": _list_page(people)})
+    db.execute(
+        "INSERT INTO persons (id, space, show, synced_at) VALUES (7563, 'personal', 0, 0)"
+    )
+    db.commit()
+    assert client.get("/api/quickmerger/persons").json()["persons"] == []
+
+    response = client.post(
+        "/api/utilities/persons/unhide", json={"space": "personal", "person_id": 7563, "confirm": True}
+    )
+    assert response.status_code == 200
+    form = nas.forms("show")[0]
+    assert form["id"] == "[7563]" and form["show"] == "true"
+    assert db.execute("SELECT show FROM persons WHERE id=7563").fetchone()["show"] == 1
+    assert db.execute("SELECT action FROM audit_log").fetchone()["action"] == "unhide.set_show"
+    people.append(_person(7563))
+    assert client.get("/api/quickmerger/persons").json()["persons"][0]["id"] == 7563
+
+
+@pytest.mark.parametrize("space,person_id", [("shared", 1), ("personal", False), ("personal", 0)])
+def test_unhide_rejects_invalid_target(client, respx_mock, space, person_id):
+    nas = _Nas(respx_mock, {})
+    response = client.post(
+        "/api/utilities/persons/unhide",
+        json={"space": space, "person_id": person_id, "confirm": True},
+    )
+    assert response.status_code == 422
+    assert nas.calls == []
 
 
 def test_merge_of_unnamed_into_named(client, db, respx_mock):
@@ -318,4 +351,5 @@ def test_writes_require_authentication(app, db, respx_mock):
     _Nas(respx_mock, {})
     with TestClient(app, follow_redirects=False) as c:
         assert c.post("/api/quickmerger/merge", json={"confirm": True}).status_code == 401
+        assert c.post("/api/utilities/persons/unhide", json={"confirm": True}).status_code == 401
         assert c.get("/api/quickmerger/persons").status_code == 401

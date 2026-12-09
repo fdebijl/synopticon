@@ -1985,8 +1985,15 @@ def create_app(
     register_security_routes(app, settings, conn, limiter, allowlist, trusted_proxies)
 
     from .quickmerger import register_quickmerger_routes
+    from .unhide import register_unhide_route
 
-    register_quickmerger_routes(app, settings, conn)
+    invalidate_worklist = register_quickmerger_routes(app, settings, conn)
+
+    def visibility_changed(space: str) -> None:
+        invalidate_worklist(space)
+        lookups.invalidate()
+
+    register_unhide_route(app, settings, conn, app.state.nas_session, visibility_changed)
 
     from .inspect_routes import register_inspect_routes
 
