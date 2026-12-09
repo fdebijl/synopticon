@@ -7,6 +7,7 @@
 // than jobs — what they produce is a file the browser has to receive, not a log.
 import { ref, reactive, onMounted } from 'vue'
 import JobPanel from '../components/JobPanel.vue'
+import PersonRescan from '../components/PersonRescan.vue'
 import QuickMerger from '../components/QuickMerger.vue'
 import { ApiError, getJSON, downloadFile } from '../api/client'
 import { toast } from '../stores/toasts'
@@ -15,6 +16,7 @@ import { confirm } from '../composables/useConfirm'
 const PHRASE_DEDUPE = 'delete duplicates'
 
 const panel = ref<InstanceType<typeof JobPanel> | null>(null)
+const rescan = ref<InstanceType<typeof PersonRescan> | null>(null)
 const dedupe = reactive({ exact: true, visual: false, threshold: '' })
 
 interface BackupInfo {
@@ -143,9 +145,10 @@ async function dedupeApply(): Promise<void> {
 
 <template>
   <div class="page util-page">
-    <JobPanel ref="panel" />
+    <JobPanel ref="panel" @done="rescan?.refresh()" />
 
     <QuickMerger />
+    <PersonRescan ref="rescan" @scan="params => startJob('person-rescan', params)" />
 
     <section class="card util-card">
       <h3>Deduplicate photos</h3>

@@ -1,0 +1,101 @@
+"""Rescan one person's synced photos and compare assignments across distinct photos."""
+
+from collections import defaultdict
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+
+from ..cluster.crossref import match_boxes
+from ..progress import get_emitter
+from .embed.ensemble import EmbeddingEnsemble, fuse
+from .runner import CompositeDetector, _aligned_crop, load_image_bgr, skip_reason
+
+
+def score_faces(samples, threshold):
+    """Use one average vector per reference photo and exclude the entire query photo."""
+    groups = defaultdict(list)
+    for photo, _, vector in samples:
+        groups[photo].append(vector)
+    means = {photo: np.mean(group, axis=0) for photo, group in groups.items()}
+    total = sum(means.values())
+    results = []
+    for photo, face, vector in samples:
+        score = None
+        if len(means) >= 4:
+            score = float(vector @ ((total - means[photo]) / (len(means) - 1)))
+        if score is None or score < threshold:
+            results.append({
+                "photo_id": photo, "face_id": face, "score": score,
+                "reason": "Too few reference photos" if score is None else "Low similarity",
+            })
+    return results
+
+
+def scan_person(conn, settings, space, person_id, fetch):
+    photos = conn.execute(
+        "SELECT * FROM photos WHERE space=? AND deleted=0 AND type IN ('photo','live') "
+        "AND id IN (SELECT photo_id FROM person_photos WHERE space=? AND person_id=? "
+        "UNION SELECT photo_id FROM syno_faces WHERE space=? AND person_id=?) ORDER BY id",
+        (space, space, person_id, space, person_id),
+    ).fetchall()
+    samples, issues = [], []
+    if photos:
+        detector = CompositeDetector.from_settings(settings.storage.models_dir, settings)
+        ensemble = EmbeddingEnsemble(settings.storage.models_dir, settings.inference)
+    emitter = get_emitter()
+    for i, photo in enumerate(photos, 1):
+        pid = photo["id"]
+        tags = conn.execute(
+            "SELECT * FROM syno_faces WHERE space=? AND photo_id=? ORDER BY syno_face_id",
+            (space, pid),
+        ).fetchall()
+        targets = {t["syno_face_id"] for t in tags if t["person_id"] == person_id}
+        try:
+            img = load_image_bgr(fetch(photo))
+            height, width = img.shape[:2]
+            detections = detector.detect(img)
+            boxes = []
+            for j, detection in enumerate(detections):
+                x, y, w, h = detection.bbox
+                boxes.append((j, (x / width, y / height, (x+w) / width, (y+h) / height)))
+            pairs = match_boxes(boxes, [
+                (t["syno_face_id"], (t["x1"], t["y1"], t["x2"], t["y2"])) for t in tags
+            ])
+            matched = [(j, face) for j, face, _ in pairs if face in targets]
+            if matched:
+                crops = np.stack([_aligned_crop(img, detections[j]) for j, _ in matched])
+                vectors = fuse(ensemble.run(crops)[0])
+                samples.extend((pid, face, vec) for (_, face), vec in zip(matched, vectors))
+            if not targets:
+                issues.append({"photo_id": pid, "reason": "No synced face box for this person"})
+            for face in sorted(targets - {face for _, face in matched}):
+                issues.append({"photo_id": pid, "face_id": face, "reason": "No matching detection"})
+        except Exception as exc:
+            issues.append({"photo_id": pid, "reason": skip_reason(exc, photo["filename"])})
+        emitter.progress("person-rescan", i, len(photos))
+    threshold = settings.crossref.assign_sim
+    results = score_faces(samples, threshold)
+    results.sort(key=lambda r: r["score"] if r["score"] is not None else 2)
+    return {
+        "space": space, "person_id": person_id, "finished_at": datetime.now(timezone.utc).isoformat(),
+        "photos": len(photos), "matched": len(samples),
+        "flagged": sum(r["score"] is not None for r in results), "threshold": threshold,
+        "findings": results + issues,
+    }
+
+
+def save_report(directory: Path, report: dict):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{report['space']}-{report['person_id']}.json"
+    with NamedTemporaryFile(mode="w", dir=directory, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(report, handle, allow_nan=False)
+            handle.close()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+    return path
