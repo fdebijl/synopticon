@@ -310,3 +310,45 @@ def test_web_api_serves_from_postgres(pg, tmp_path):
         for path in ("/api/stats", "/api/review/counts", "/api/audit", "/api/about"):
             assert client.get(path).status_code == 200, path
         assert client.get("/api/about").json()["database"]["backend"] == "postgres"
+
+
+def test_annotation_assessment_roundtrip_and_staleness(pg):
+    from synopticon.db.annotation_assessments import assessment_version, list_assessments
+    from synopticon.pipeline.annotation_validation import assess_photo
+    from synopticon.pipeline.runner import _fetch_work
+
+    conn, settings = pg
+    settings.detection.validate_annotations = True
+    version = assessment_version(settings)
+    photo_id, annotation_id = 2**33, 2**34
+    _photo(conn, photo_id)
+    conn.execute(
+        "INSERT INTO syno_faces (space, syno_face_id, photo_id, x1, y1, x2, y2, synced_at) "
+        "VALUES ('personal', ?, ?, .25, .25, .75, .75, 0)",
+        (annotation_id, photo_id),
+    )
+    conn.execute(
+        "INSERT INTO extract_log (space, photo_id, pipeline_version, face_count, processed_at) "
+        "VALUES ('personal', ?, 'extracted', 0, 0)",
+        (photo_id,),
+    )
+
+    class NoDetection:
+        def detect(self, img):
+            return []
+
+    def work():
+        return _fetch_work(conn, "personal", "extracted", None, None, validation_version=version)
+
+    (photo,) = work()
+    assert photo["validation_only"]
+    img = np.zeros((160, 160, 3), dtype=np.uint8)
+    img[40:120, 40:120] = 128
+    assess_photo(conn, settings, photo, version, img, NoDetection())
+    assert not work()
+    finding = next(list_assessments(conn, settings))
+    assert finding["syno_face_id"] == annotation_id
+    assert finding["verdict"] == "high_confidence_non_face"
+    conn.execute("UPDATE syno_faces SET person_id = 23 WHERE syno_face_id = ?", (annotation_id,))
+    assert next(list_assessments(conn, settings))["verdict"] == "uncertain"
+    assert work()
