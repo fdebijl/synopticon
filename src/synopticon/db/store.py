@@ -61,6 +61,7 @@ _MIGRATIONS = [
     _SCHEMA_DIR / "migrations" / "0013_extract_skips.sql",  # version 13
     _SCHEMA_DIR / "migrations" / "0014_mcp_tokens.sql",  # version 14
     _SCHEMA_DIR / "migrations" / "0015_cluster_cohesion.sql",  # version 15
+    _SCHEMA_DIR / "migrations" / "0016_annotation_assessments.sql",
     # Future migrations: append db/migrations/000N_*.sql paths here.
 ]
 

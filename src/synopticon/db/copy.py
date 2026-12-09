@@ -33,6 +33,7 @@ TABLES: tuple[str, ...] = (
     "syno_faces",
     "faces",
     "embeddings",
+    "annotation_assessments",
     "cluster_runs",
     "clusters",
     "cluster_members",

@@ -437,6 +437,7 @@ _DERIVED_TABLES = (
     "faces",
     "extract_log",
     "extract_skips",
+    "annotation_assessments",
 )
 # Metadata mirrored from the NAS; only cleared with --all (forces a re-sync).
 _SYNCED_TABLES = ("syno_faces", "person_photos", "persons", "photos", "sync_state")
@@ -729,6 +730,20 @@ def delete_crops_cmd(
     delete_crops(crops_dir)
     typer.echo("crops deleted")
     get_emitter().result(stats={"files": files, "bytes": nbytes})
+
+
+@app.command("annotation-assessments")
+def annotation_assessments(space: str | None = typer.Option(None, help="Filter by photo space.")):
+    """Print current read-only evidence for synced face boxes as JSON lines."""
+    from synopticon.db.annotation_assessments import list_assessments
+
+    settings = _settings()
+    conn = _conn(settings)
+    try:
+        for assessment in list_assessments(conn, settings, space):
+            typer.echo(json.dumps(assessment))
+    finally:
+        conn.close()
 
 
 @app.command()
