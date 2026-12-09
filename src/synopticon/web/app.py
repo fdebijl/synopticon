@@ -2009,12 +2009,18 @@ def create_app(
 
     from .quickmerger import register_quickmerger_routes
 
-    register_quickmerger_routes(app, settings, conn)
+    invalidate_worklist = register_quickmerger_routes(app, settings, conn)
 
+    def gallery_changed(space: str) -> None:
+        invalidate_worklist(space)
+        lookups.invalidate()
+
+    from .face_gallery import register_face_gallery
     from .inspect_routes import register_inspect_routes
 
     # After QuickMerger: Inspect's image proxy reuses the NAS session it owns.
     register_inspect_routes(app, settings, conn, app.state.nas_session)
+    register_face_gallery(app, settings, conn, app.state.nas_session, gallery_changed)
 
     from .schedule_routes import register_schedule_routes
 
