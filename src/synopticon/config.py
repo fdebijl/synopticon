@@ -705,6 +705,12 @@ class ClusteringConfig(BaseModel):
 
 
 class CrossrefConfig(BaseModel):
+    flag_identity_disagreements: bool = Field(
+        default=False,
+        title="Flag Existing Identity Disagreements",
+        description="Show likely wrong existing identity labels in the static review report.",
+    )
+
     majority: float = Field(
         default=0.60,
         title="Majority Fraction",
