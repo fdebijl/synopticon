@@ -23,6 +23,7 @@ from ..db.annotation_assessments import list_assessments
 from ..face_boxes import MATCH_IOU, _iou, match_boxes
 from ..progress import get_emitter
 from . import chinese_whispers, graph, hdbscan_alt
+from .identity_review import add_face_quality, find_disagreements
 
 PersonKey = tuple[str, int]  # (space, person_id)
 
@@ -193,6 +194,7 @@ class ClusterResult:
     # face_id -> the confidence its assign carries, proposed or not; untagged faces only
     predicted_confidence: dict[int, float]
     reassigns: list[dict] = field(default_factory=list)
+    identity_disagreements: list[dict] = field(default_factory=list)
 
 
 def _relabel_contiguous(labels: np.ndarray) -> np.ndarray:
@@ -513,6 +515,12 @@ def _crossref_core(
         predicted_person=predicted_person,
         reassigns=reassigns,
         predicted_confidence=predicted_confidence,
+        identity_disagreements=(
+            find_disagreements(
+                face_ids, X, labels, label_map, settings, face_meta, syno_face_ids, reassigns
+            )
+            if cfg.flag_identity_disagreements else []
+        ),
     )
 
 
@@ -833,6 +841,7 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
     merges: set[tuple] = set()
     new_persons: set[tuple] = set()
     reassigns: set[tuple[int, int]] = set()
+    active_reassign_sources: set[tuple[str, int, int]] = set()
     photo_person: set[tuple[str, int, int]] = set()
     for row in conn.execute(
         "SELECT kind, status, payload_json FROM review_queue "
@@ -888,6 +897,12 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
             # wrong person between runs.
             if "face_id" in payload and "person_id" in payload:
                 reassigns.add((int(payload["face_id"]), int(payload["person_id"])))
+            if row["status"] in ("pending", "approved") and all(
+                payload.get(k) is not None for k in ("space", "syno_face_id", "from_person_id")
+            ):
+                active_reassign_sources.add((
+                    payload["space"], int(payload["syno_face_id"]), int(payload["from_person_id"])
+                ))
         if (
             row["status"] == "hidden"
             and kind in ("assign", "low_confidence", "reassign")
@@ -902,6 +917,7 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
         "merge": merges,
         "new_person": new_persons,
         "reassign": reassigns,
+        "active_reassign_sources": active_reassign_sources,
         "photo_person": photo_person,
     }
 
@@ -940,6 +956,17 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
         fid: sfid for fid, sfid in all_syno_ids.items() if fid in present
     }
     face_meta = _load_face_meta(conn)
+    if settings.crossref.flag_identity_disagreements:
+        add_face_quality(conn, face_meta)
+        source_boxes = {
+            (r["space"], r["syno_face_id"]): (r["x1"], r["y1"], r["x2"], r["y2"])
+            for r in conn.execute("SELECT space, syno_face_id, x1, y1, x2, y2 FROM syno_faces")
+        }
+        for fid, source_id in syno_face_ids.items():
+            meta = face_meta[fid]
+            source = source_boxes.get((meta["space"], source_id))
+            if meta.get("reliable_face") and (source is None or _iou(tuple(meta["bbox_norm"]), source) < 0.5):
+                meta["reliable_face"] = False
     person_photos = _load_person_photos(conn)
     result = _crossref_core(
         face_ids, X, labels, label_map, settings, face_meta, person_photos,
@@ -964,6 +991,15 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
         "clustering": settings.clustering.model_dump(),
         "crossref": settings.crossref.model_dump(),
     }
+    if settings.crossref.flag_identity_disagreements:
+        # Keep the read-only findings with the run that produced them, outside
+        # review_queue, where bulk approval and the writer look for actions.
+        params["identity_disagreements"] = [
+            {**finding, "current_person_name": name_of((finding["space"], finding["current_person_id"]))}
+            for finding in result.identity_disagreements
+            if (finding["space"], finding["syno_face_id"], finding["current_person_id"])
+            not in existing["active_reassign_sources"]
+        ]
     cur = conn.execute(
         "INSERT INTO cluster_runs (params_json, created_at) VALUES (?, ?)",
         (json.dumps(params), ts),
