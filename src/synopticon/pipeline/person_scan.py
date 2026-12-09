@@ -1,6 +1,7 @@
 """Rescan one person's synced photos and compare assignments across distinct photos."""
 
 from collections import defaultdict
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -34,6 +35,30 @@ def score_faces(samples, threshold):
     return results
 
 
+def _scan_image(img, tags, person_id, pid, detector, ensemble):
+    samples, issues = [], []
+    targets = {t["syno_face_id"] for t in tags if t["person_id"] == person_id}
+    height, width = img.shape[:2]
+    detections = detector.detect(img)
+    boxes = []
+    for j, detection in enumerate(detections):
+        x, y, w, h = detection.bbox
+        boxes.append((j, (x / width, y / height, (x+w) / width, (y+h) / height)))
+    pairs = match_boxes(boxes, [
+        (t["syno_face_id"], (t["x1"], t["y1"], t["x2"], t["y2"])) for t in tags
+    ])
+    matched = [(j, face) for j, face, _ in pairs if face in targets]
+    if matched:
+        crops = np.stack([_aligned_crop(img, detections[j]) for j, _ in matched])
+        vectors = fuse(ensemble.run(crops)[0])
+        samples.extend((pid, face, vec) for (_, face), vec in zip(matched, vectors))
+    if not targets:
+        issues.append({"photo_id": pid, "reason": "No synced face box for this person"})
+    for face in sorted(targets - {face for _, face in matched}):
+        issues.append({"photo_id": pid, "face_id": face, "reason": "No matching detection"})
+    return samples, issues
+
+
 def scan_person(conn, settings, space, person_id, fetch):
     photos = conn.execute(
         "SELECT * FROM photos WHERE space=? AND deleted=0 AND type IN ('photo','live') "
@@ -46,36 +71,40 @@ def scan_person(conn, settings, space, person_id, fetch):
         detector = CompositeDetector.from_settings(settings.storage.models_dir, settings)
         ensemble = EmbeddingEnsemble(settings.storage.models_dir, settings.inference)
     emitter = get_emitter()
-    for i, photo in enumerate(photos, 1):
-        pid = photo["id"]
-        tags = conn.execute(
-            "SELECT * FROM syno_faces WHERE space=? AND photo_id=? ORDER BY syno_face_id",
-            (space, pid),
-        ).fetchall()
-        targets = {t["syno_face_id"] for t in tags if t["person_id"] == person_id}
+    def collect(photo, future, completed):
         try:
-            img = load_image_bgr(fetch(photo))
-            height, width = img.shape[:2]
-            detections = detector.detect(img)
-            boxes = []
-            for j, detection in enumerate(detections):
-                x, y, w, h = detection.bbox
-                boxes.append((j, (x / width, y / height, (x+w) / width, (y+h) / height)))
-            pairs = match_boxes(boxes, [
-                (t["syno_face_id"], (t["x1"], t["y1"], t["x2"], t["y2"])) for t in tags
-            ])
-            matched = [(j, face) for j, face, _ in pairs if face in targets]
-            if matched:
-                crops = np.stack([_aligned_crop(img, detections[j]) for j, _ in matched])
-                vectors = fuse(ensemble.run(crops)[0])
-                samples.extend((pid, face, vec) for (_, face), vec in zip(matched, vectors))
-            if not targets:
-                issues.append({"photo_id": pid, "reason": "No synced face box for this person"})
-            for face in sorted(targets - {face for _, face in matched}):
-                issues.append({"photo_id": pid, "face_id": face, "reason": "No matching detection"})
+            matched, findings = future.result()
         except Exception as exc:
-            issues.append({"photo_id": pid, "reason": skip_reason(exc, photo["filename"])})
-        emitter.progress("person-rescan", i, len(photos))
+            issues.append({"photo_id": photo["id"], "reason": skip_reason(exc, photo["filename"])})
+        else:
+            samples.extend(matched)
+            issues.extend(findings)
+        emitter.progress("person-rescan", completed, len(photos))
+
+    # Fetch and fully decode on the owning DB/NAS thread. The cache may evict
+    # earlier original files as we fetch, so only pass decoded pixels to inference.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="rescan-inference") as pool:
+        pending = None
+        for i, photo in enumerate(photos):
+            tags = conn.execute(
+                "SELECT * FROM syno_faces WHERE space=? AND photo_id=? ORDER BY syno_face_id",
+                (space, photo["id"]),
+            ).fetchall()
+            try:
+                img = load_image_bgr(fetch(photo))
+            except Exception as exc:
+                future = Future()
+                future.set_exception(exc)
+            else:
+                future = None
+            if pending is not None:
+                collect(photos[i - 1], pending, i)
+            if future is None:
+                future = pool.submit(_scan_image, img, tags, person_id, photo["id"], detector, ensemble)
+                del img
+            pending = future
+        if pending is not None:
+            collect(photos[-1], pending, len(photos))
     threshold = settings.crossref.assign_sim
     results = score_faces(samples, threshold)
     results.sort(key=lambda r: r["score"] if r["score"] is not None else 2)

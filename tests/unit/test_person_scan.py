@@ -44,3 +44,43 @@ def test_scan_only_reads_selected_person_photos_and_reports_unmatched(db_helpers
         {"photo_id": 10, "face_id": 8, "reason": "No matching detection"},
         {"photo_id": 12, "reason": "No synced face box for this person"},
     ]
+
+
+def test_next_original_loads_during_inference_and_failures_stay_with_photo(db_helpers, monkeypatch):
+    from threading import Event, get_ident
+    from types import SimpleNamespace
+    from synopticon.config import Settings
+    from synopticon.pipeline import person_scan
+
+    db = db_helpers
+    for pid in (1, 2, 3):
+        db.insert_photo("personal", pid)
+        db.insert_person_photo("personal", 8, pid)
+    db.conn.execute("UPDATE photos SET type='photo'")
+    db.commit()
+
+    detecting, fetched_next = Event(), Event()
+    caller = get_ident()
+
+    def detect(image):
+        if image[0, 0, 0] == 1:
+            detecting.set()
+            assert fetched_next.wait(3)
+        return []
+
+    def fetch(row):
+        assert get_ident() == caller
+        if row["id"] == 2:
+            assert detecting.wait(3)
+            fetched_next.set()
+            raise FileNotFoundError("missing")
+        return row["id"]
+
+    monkeypatch.setattr(person_scan.CompositeDetector, "from_settings",
+                        lambda *_: SimpleNamespace(detect=detect))
+    monkeypatch.setattr(person_scan, "EmbeddingEnsemble", lambda *_: None)
+    monkeypatch.setattr(person_scan, "load_image_bgr", lambda pid: np.full((2, 2, 3), pid))
+    report = person_scan.scan_person(db.conn, Settings(), "personal", 8, fetch)
+    assert fetched_next.is_set()
+    assert [r["photo_id"] for r in report["findings"]] == [1, 2, 3]
+    assert [r["reason"] for r in report["findings"]][::2] == ["No synced face box for this person"] * 2
