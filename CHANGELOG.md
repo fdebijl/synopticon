@@ -10,6 +10,14 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- Apply now writes each approved item to the space it belongs to. Before, every assign and merge
+  went to the Personal Space unless you picked a space, so on a Shared Space library they failed
+  with error 120. Picking a space on the Apply page (or `apply --space`) now only limits which items
+  are applied, and the preview names the space each write targets. Items that already failed need
+  `synopticon clear-applies` and approving again. (#193)
+
 ## [0.27.0] - 2026-11-20
 
 ### Fixed
