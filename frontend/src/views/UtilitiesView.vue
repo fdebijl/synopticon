@@ -7,6 +7,7 @@
 // than jobs — what they produce is a file the browser has to receive, not a log.
 import { ref, reactive, onMounted } from 'vue'
 import JobPanel from '../components/JobPanel.vue'
+import FaceGalleryPicker from '../components/FaceGalleryPicker.vue'
 import QuickMerger from '../components/QuickMerger.vue'
 import { ApiError, getJSON, downloadFile } from '../api/client'
 import { toast } from '../stores/toasts'
@@ -146,6 +147,7 @@ async function dedupeApply(): Promise<void> {
     <JobPanel ref="panel" />
 
     <QuickMerger />
+    <FaceGalleryPicker />
 
     <section class="card util-card">
       <h3>Deduplicate photos</h3>

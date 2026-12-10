@@ -241,7 +241,7 @@ def _check_dist_built(dist_dir: Path) -> None:
 #: crops and inspect thumbnails are already-compressed JPEG/PNG, and a database
 #: snapshot is mostly embedding blobs — gigabytes of incompressible float32
 #: through a deflate stream that runs on the loop, not in a worker thread.
-_NO_GZIP = ("/crops/", "/api/backup/database", "/api/inspect/image/")
+_NO_GZIP = ("/crops/", "/api/backup/database", "/api/inspect/image/", "/api/face-gallery/")
 
 
 def _add_gzip(app) -> None:
@@ -1988,10 +1988,12 @@ def create_app(
 
     register_quickmerger_routes(app, settings, conn)
 
+    from .face_gallery import register_face_gallery
     from .inspect_routes import register_inspect_routes
 
     # After QuickMerger: Inspect's image proxy reuses the NAS session it owns.
     register_inspect_routes(app, settings, conn, app.state.nas_session)
+    register_face_gallery(app, settings, conn, app.state.nas_session)
 
     from .schedule_routes import register_schedule_routes
 
