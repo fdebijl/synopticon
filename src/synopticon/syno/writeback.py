@@ -84,17 +84,18 @@ def configure_apply_logging(logfile: str | Path, level: int = logging.INFO) -> P
 class PersonWriter(Protocol):
     def assign(
         self,
+        space: Space,
         item_id: int,
         person_id: int,
         bbox_normalized: tuple[float, float, float, float],
         face_crop_jpeg: bytes | None = None,
     ) -> WriteResult: ...
 
-    def merge(self, target_id: int, merged_ids: list[int], name: str) -> WriteResult: ...
+    def merge(self, space: Space, target_id: int, merged_ids: list[int], name: str) -> WriteResult: ...
 
-    def rename(self, person_id: int, name: str) -> WriteResult: ...
+    def rename(self, space: Space, person_id: int, name: str) -> WriteResult: ...
 
-    def set_show(self, person_id: int, show: bool) -> WriteResult: ...
+    def set_show(self, space: Space, person_id: int, show: bool) -> WriteResult: ...
 
     def delete_face(self, space: Space, face_id: int, person_id: int) -> WriteResult: ...
 
@@ -116,7 +117,6 @@ class DryRunWriter:
     def __init__(self, conn: Connection):
         self.conn = conn
         self.client = None
-        self.space: Space | None = None
 
     def _record(self, action: str, params: dict) -> WriteResult:
         log.info("dryrun %s %s", action, params)
@@ -125,10 +125,11 @@ class DryRunWriter:
         )
         return WriteResult(success=True, api="dryrun", method=action, request_params=params, response=None)
 
-    def assign(self, item_id, person_id, bbox_normalized, face_crop_jpeg=None) -> WriteResult:
+    def assign(self, space, item_id, person_id, bbox_normalized, face_crop_jpeg=None) -> WriteResult:
         return self._record(
             "assign",
             {
+                "space": space,
                 "item_id": item_id,
                 "person_id": person_id,
                 "bbox": list(bbox_normalized),
@@ -136,14 +137,16 @@ class DryRunWriter:
             },
         )
 
-    def merge(self, target_id, merged_ids, name) -> WriteResult:
-        return self._record("merge", {"target_id": target_id, "merged_ids": merged_ids, "name": name})
+    def merge(self, space, target_id, merged_ids, name) -> WriteResult:
+        return self._record(
+            "merge", {"space": space, "target_id": target_id, "merged_ids": merged_ids, "name": name}
+        )
 
-    def rename(self, person_id, name) -> WriteResult:
-        return self._record("rename", {"person_id": person_id, "name": name})
+    def rename(self, space, person_id, name) -> WriteResult:
+        return self._record("rename", {"space": space, "person_id": person_id, "name": name})
 
-    def set_show(self, person_id, show) -> WriteResult:
-        return self._record("set_show", {"person_id": person_id, "show": bool(show)})
+    def set_show(self, space, person_id, show) -> WriteResult:
+        return self._record("set_show", {"space": space, "person_id": person_id, "show": bool(show)})
 
     def delete_face(self, space, face_id, person_id) -> WriteResult:
         return self._record(
@@ -179,12 +182,10 @@ class SynoWriter:
         self,
         client: SynoClient,
         conn: Connection,
-        space: Space,
         action_prefix: str = "writeback",
     ):
         self.client = client
         self.conn = conn
-        self.space = space
         self.action_prefix = action_prefix
 
     def _action(self, suffix: str) -> str:
@@ -215,12 +216,12 @@ class SynoWriter:
 
     def assign(
         self,
+        space: Space,
         item_id: int,
         person_id: int,
         bbox_normalized: tuple[float, float, float, float],
         face_crop_jpeg: bytes | None = None,
     ) -> WriteResult:
-        space = self.space
         x1, y1, x2, y2 = bbox_normalized
         face_id_temp = f"{item_id}-0"
         face_entry = {
@@ -323,25 +324,25 @@ class SynoWriter:
             success=overall, api=api, method="add_face", request_params=params, response=data, error_code=None
         )
 
-    def merge(self, target_id: int, merged_ids: list[int], name: str) -> WriteResult:
-        api = self.client.api_name(self.space, "Browse.Person")
+    def merge(self, space: Space, target_id: int, merged_ids: list[int], name: str) -> WriteResult:
+        api = self.client.api_name(space, "Browse.Person")
         version = self.client.version_for(api, 2)
         params = {"target_id": target_id, "merged_id": merged_ids, "name": QuotedString(name)}
         return self._simple_call(api, "merge", version, params, self._action("merge"))
 
-    def rename(self, person_id: int, name: str) -> WriteResult:
-        api = self.client.api_name(self.space, "Browse.Person")
+    def rename(self, space: Space, person_id: int, name: str) -> WriteResult:
+        api = self.client.api_name(space, "Browse.Person")
         version = self.client.version_for(api, 1)
         params = {"id": person_id, "name": QuotedString(name)}
         return self._simple_call(api, "set", version, params, self._action("rename"))
 
-    def set_show(self, person_id: int, show: bool) -> WriteResult:
+    def set_show(self, space: Space, person_id: int, show: bool) -> WriteResult:
         """Hide/unhide a person in Synology Photos (`Browse.Person.show`).
 
         Reversible: the person and its faces are untouched, only the People
         view's visibility flag changes.
         """
-        api = self.client.api_name(self.space, "Browse.Person")
+        api = self.client.api_name(space, "Browse.Person")
         version = self.client.version_for(api, 1)
         params = {"id": [person_id], "show": bool(show)}
         return self._simple_call(api, "show", version, params, self._action("set_show"))
@@ -453,6 +454,13 @@ def _merge_order(conn: Connection, person_a: dict, person_b: dict) -> tuple[dict
     return (person_a, person_b) if rank(person_a) >= rank(person_b) else (person_b, person_a)
 
 
+def item_space(kind: str, payload: dict) -> str:
+    """The space a review item lives in, and so the namespace its write must target."""
+    if kind in MERGE_KINDS:
+        return str((payload.get("person_a") or {}).get("space") or "personal")
+    return str(payload.get("space") or "personal")
+
+
 def apply_reviewed(
     conn: Connection,
     writer: PersonWriter,
@@ -462,11 +470,14 @@ def apply_reviewed(
     apply_merges_named: bool = False,
     apply_reassigns: bool = False,
     stop_after_failures: int = 5,
+    space: Space | None = None,
 ) -> ApplyStats:
     """Apply approved review_queue rows via `writer`, idempotently, with a circuit breaker.
 
     `person_id`, when given, restricts to rows whose payload references that
-    person (either side of a merge or a reassign). `kind='merge'` rows are
+    person (either side of a merge or a reassign); `space`, when given,
+    restricts to rows in that space. Every write targets the space of its own
+    row, never a run-wide one. `kind='merge'` rows are
     skipped entirely unless `apply_merges=True`; the more dangerous
     `kind='merge_named'` rows (joining two already-named people) require the
     separate `apply_merges_named=True`. Likewise `kind='reassign'` rows require
@@ -495,7 +506,6 @@ def apply_reviewed(
         for r in conn.execute("SELECT space, id FROM photos WHERE deleted = 1")
     }
     client = getattr(writer, "client", None)
-    writer_space = getattr(writer, "space", None)
     dry_run = getattr(writer, "dry_run", False)
     consecutive_failures = 0
     emitter = get_emitter()
@@ -518,6 +528,10 @@ def apply_reviewed(
         emitter.progress("apply", idx + 1, len(rows))
         payload = json.loads(row["payload_json"])
         kind = row["kind"]
+        row_space = item_space(kind, payload)
+
+        if space is not None and row_space != space:
+            continue
 
         if person_id is not None:
             if kind in ASSIGN_KINDS:
@@ -549,7 +563,7 @@ def apply_reviewed(
             continue
 
         if kind in ASSIGN_KINDS or kind == REASSIGN_KIND:
-            photo_key = (str(payload.get("space", writer_space)), payload.get("photo_id"))
+            photo_key = (row_space, payload.get("photo_id"))
             if photo_key in gone_photos:
                 log.warning(
                     "item=%s kind=%s photo %s is deleted on the NAS -> skip",
@@ -563,12 +577,10 @@ def apply_reviewed(
         if client is not None:
             try:
                 if kind in ASSIGN_KINDS:
-                    space = payload.get("space", writer_space)
-                    faces = foto.list_item_faces(client, space, payload["photo_id"])
+                    faces = foto.list_item_faces(client, row_space, payload["photo_id"])
                     applied_already = any(f.person_id == payload["person_id"] for f in faces)
                 elif kind == REASSIGN_KIND:
-                    space = payload.get("space", writer_space)
-                    faces = foto.list_item_faces(client, space, payload["photo_id"])
+                    faces = foto.list_item_faces(client, row_space, payload["photo_id"])
                     target = next(
                         (f for f in faces if f.face_id == payload["syno_face_id"]), None
                     )
@@ -583,7 +595,7 @@ def apply_reviewed(
                     # person_b — probe that side for absence to detect re-applies.
                     _, merged = _merge_order(conn, payload["person_a"], payload["person_b"])
                     try:
-                        foto.get_person(client, merged["space"], merged["person_id"])
+                        foto.get_person(client, row_space, merged["person_id"])
                     except (SynoApiError, LookupError):
                         applied_already = True
             except SynoApiError:
@@ -606,6 +618,7 @@ def apply_reviewed(
 
         if kind in ASSIGN_KINDS:
             result = writer.assign(
+                row_space,
                 payload["photo_id"],
                 payload["person_id"],
                 tuple(payload["bbox_normalized"]),
@@ -614,18 +627,17 @@ def apply_reviewed(
         elif kind in MERGE_KINDS:
             target, merged = _merge_order(conn, payload["person_a"], payload["person_b"])
             name = target.get("name") or merged.get("name") or ""
-            result = writer.merge(target["person_id"], [merged["person_id"]], name)
+            result = writer.merge(row_space, target["person_id"], [merged["person_id"]], name)
         elif kind == REASSIGN_KIND:
-            space = payload.get("space", writer_space)
             # `separate` requires the target person's name; resolve it fresh
             # from the local mirror in case it was renamed since clustering.
             name = (
-                _person_name(conn, space, payload["person_id"])
+                _person_name(conn, row_space, payload["person_id"])
                 or payload.get("person_name")
                 or ""
             )
             result = writer.reassign(
-                space,
+                row_space,
                 payload["syno_face_id"],
                 payload["person_id"],
                 name,

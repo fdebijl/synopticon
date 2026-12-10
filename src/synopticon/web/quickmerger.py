@@ -273,8 +273,8 @@ def register_quickmerger_routes(
         return {"suggestions": [_person_json(p, resolved) for p in people]}
 
     # -- write ------------------------------------------------------------- #
-    def _writer(client: SynoClient, c: Connection, space: str) -> SynoWriter:
-        return SynoWriter(client, c, space, action_prefix="quickmerger")
+    def _writer(client: SynoClient, c: Connection) -> SynoWriter:
+        return SynoWriter(client, c, action_prefix="quickmerger")
 
     def _write_failed(result) -> JSONResponse:
         return JSONResponse(
@@ -303,7 +303,7 @@ def register_quickmerger_routes(
             with session.use() as client:
                 c = conn()
                 try:
-                    result = _writer(client, c, resolved).rename(person_id, name)
+                    result = _writer(client, c).rename(resolved, person_id, name)
                     if result.success:
                         c.execute(
                             "UPDATE persons SET name = ? WHERE space = ? AND id = ?",
@@ -340,7 +340,7 @@ def register_quickmerger_routes(
             with session.use() as client:
                 c = conn()
                 try:
-                    result = _writer(client, c, resolved).set_show(person_id, False)
+                    result = _writer(client, c).set_show(resolved, person_id, False)
                     if result.success:
                         c.execute(
                             "UPDATE persons SET show = 0 WHERE space = ? AND id = ?",
@@ -391,8 +391,8 @@ def register_quickmerger_routes(
                     return "named_source", source, target, None
                 c = conn()
                 try:
-                    result = _writer(client, c, resolved).merge(
-                        target.id, [source.id], target.name or ""
+                    result = _writer(client, c).merge(
+                        resolved, target.id, [source.id], target.name or ""
                     )
                     if result.success:
                         # The merged-away person no longer exists on the NAS;
