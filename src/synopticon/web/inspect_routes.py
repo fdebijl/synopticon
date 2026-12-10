@@ -28,6 +28,7 @@ import json
 import logging
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from ..config import Settings
 from ..db import Connection, store
@@ -485,6 +486,7 @@ def photo_report(conn: Connection, settings: Settings, space: str, photo_id: int
     ).fetchone()
 
     linked_photo_id = store.link_photo_id(conn, space, photo_id)
+    image_version = urlencode({"unit": photo["unit_id"] or "", "key": photo["cache_key"] or ""})
     detection = settings.detection
 
     return {
@@ -516,7 +518,7 @@ def photo_report(conn: Connection, settings: Settings, space: str, photo_id: int
             "rotation": rotation,
             "rotation_source": rotation_source,
         },
-        "image_url": f"/api/inspect/image/{space}/{photo_id}",
+        "image_url": f"/api/inspect/image/{space}/{photo_id}?{image_version}",
         "nas_url": item_url(web_base, space, linked_photo_id),
         "linked_photo_id": linked_photo_id,
         "extract": (
@@ -624,7 +626,7 @@ def register_inspect_routes(
             with session.use() as client:
                 return b"".join(
                     foto.download_item_thumbnail(
-                        client, resolved, photo_id, row["cache_key"] or "", size
+                        client, resolved, photo_id, row["cache_key"] or "", size, unit_id=row["unit_id"]
                     )
                 )
 

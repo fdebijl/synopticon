@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Iterable, Iterator
 
 from synopticon.config import Space
-from synopticon.syno.client import QuotedString, SynoClient
+from synopticon.syno.client import QuotedString, SynoClient, SynoError
 from synopticon.syno.models import ItemSummary, Person, SimilarGroup, SynoFace
 
 DEFAULT_ITEM_ADDITIONAL: tuple[str, ...] = ("thumbnail", "resolution", "orientation", "person")
@@ -156,7 +156,8 @@ def download_person_thumbnail(
 
 
 def download_item_thumbnail(
-    client: SynoClient, space: Space, item_id: int, cache_key: str, size: str = "xl"
+    client: SynoClient, space: Space, item_id: int, cache_key: str, size: str = "xl",
+    *, unit_id: int | None = None,
 ) -> Iterator[bytes]:
     """Stream one photo's thumbnail (Thumbnail.get, `type="unit"`).
 
@@ -164,6 +165,17 @@ def download_item_thumbnail(
     `api`, `method`, `type`, `size` and `cache_key` quoted, `id` bare. Only the
     captured sizes are safe to send — `sm` and `xl`.
     """
+    # Thumbnail.get(type="unit") uses additional.thumbnail.unit_id. A timeline
+    # item ID can be a valid unit ID belonging to a completely different photo.
+    if unit_id is None:
+        try:
+            item = get_item(client, space, item_id, additional=("thumbnail",))
+        except LookupError as exc:
+            raise SynoError(f"No thumbnail metadata for item {item_id}") from exc
+        if item.id != item_id or item.unit_id is None:
+            raise SynoError(f"No thumbnail unit ID for item {item_id}")
+        unit_id = item.unit_id
+        cache_key = item.cache_key or ""
     api = client.api_name(space, "Thumbnail")
     version = client.version_for(api, 2)
     yield from client.stream(
@@ -171,7 +183,7 @@ def download_item_thumbnail(
         "get",
         version=version,
         quote_api=True,
-        id=item_id,
+        id=unit_id,
         cache_key=QuotedString(cache_key),
         type=QuotedString("unit"),
         size=QuotedString(size),

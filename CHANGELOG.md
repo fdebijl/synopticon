@@ -10,6 +10,11 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- Photo thumbnails use Synology’s thumbnail unit ID instead of the timeline item ID,
+  including Inspect and MCP render_photo.
+
 ## [0.28.0] - 2026-12-10
 
 ### Added
