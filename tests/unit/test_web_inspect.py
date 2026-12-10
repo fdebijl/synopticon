@@ -785,10 +785,12 @@ def test_gallery_rotated_original_crops_the_matching_face(client, db, settings):
         assert red > 230 and blue < 30
 
 
-def test_gallery_has_no_edit_endpoint(client):
+def test_gallery_has_no_edit_endpoint(client, app):
+    assert not any(getattr(r, 'path', '').endswith('/edit') for r in app.routes
+                   if getattr(r, 'path', '').startswith('/api/face-gallery/'))
     assert client.post('/api/face-gallery/personal/7/8/edit', json={
         'action': 'delete', 'photo_id': 1, 'confirm': True, 'confirm_phrase': 'delete faces',
-    }).status_code == 404
+    }).status_code in (404, 405)
 
 
 def test_gallery_busy_decoder_returns_promptly(client, db, app, monkeypatch):
@@ -807,3 +809,22 @@ def test_gallery_busy_decoder_returns_promptly(client, db, app, monkeypatch):
     finally:
         semaphore.release()
         semaphore.release()
+
+
+
+def test_gallery_reassignment_queues_without_writing_nas(client, db, app, monkeypatch):
+    _photo(db, width=100, height=200, orientation=6)
+    fid = _face(db, x=10, y=20, w=20, h=20)
+    for person, name in ((7, 'Source'), (9, 'Target')):
+        db.execute("INSERT INTO persons(id,space,name,show,synced_at) VALUES(?,'personal',?,1,0)", (person, name))
+    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,'Source',.8,.1,.9,.3,0)")
+    db.commit()
+    monkeypatch.setattr(app.state.nas_session, 'use', lambda: pytest.fail('Queue actions must never contact NAS'))
+    response = client.post('/api/face-gallery/personal/7/8/reassign', json={'target_id': 9})
+    assert response.status_code == 200 and response.json()['kind'] == 'reassign'
+    row = db.execute("SELECT kind,payload_json,status FROM review_queue").fetchone()
+    payload = json.loads(row['payload_json'])
+    assert row['kind'] == 'reassign' and row['status'] == 'approved'
+    assert payload['face_id'] == fid and payload['syno_face_id'] == 8
+    assert payload['person_id'] == 9 and payload['from_person_id'] == 7
+    assert db.execute('SELECT person_id FROM syno_faces').fetchone()[0] == 7

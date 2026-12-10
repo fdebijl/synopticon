@@ -1143,14 +1143,15 @@ def _supersede_face_rows(conn: Connection, face_id: int, new_item_id: int) -> li
     A full scan with a JSON parse per row, for the reason ``orphaned_items``
     has one: the ids live inside ``payload_json`` (ADR 15).
     """
+    supersedable_kinds = _TARGETED_KINDS
     placeholders = ",".join("?" * len(_SUPERSEDABLE))
     retired: list[int] = []
     now = store.now()
     for row in conn.execute(
         "SELECT item_id, kind, payload_json FROM review_queue "
-        f"WHERE kind IN ({','.join('?' * len(_TARGETED_KINDS))}) "
+        f"WHERE kind IN ({','.join('?' * len(supersedable_kinds))}) "
         f"AND status IN ({placeholders}) ORDER BY item_id",
-        [*sorted(_TARGETED_KINDS), *sorted(_SUPERSEDABLE)],
+        [*sorted(supersedable_kinds), *sorted(_SUPERSEDABLE)],
     ).fetchall():
         if row["item_id"] == new_item_id:
             continue

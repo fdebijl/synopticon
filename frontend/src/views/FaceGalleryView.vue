@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type ObjectDirective } from 'vue'
 import { useRoute } from 'vue-router'
-import { getJSON } from '../api/client'
+import PersonPickerDialog from '../components/review/PersonPickerDialog.vue'
+import type { ReviewPersonSuggestion } from '../api/types'
+import { getJSON, postJSON } from '../api/client'
 import { useAuth } from '../stores/auth'
 
 
@@ -22,6 +24,26 @@ const { state } = useAuth()
 const base = computed(() => `/api/face-gallery/${route.params.space}/${route.params.personId}`)
 const storageKey = computed(() => `face-gallery-v2:${state.me?.username}:${base.value}`)
 const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const busy = ref(false)
+const picking = ref(false)
+const message = ref('')
+async function queueActions(target: ReviewPersonSuggestion) {
+  const url = base.value
+  const selected = gallery.value?.faces.filter(f => marked.value.has(f.id)) ?? []
+  if (busy.value || !selected.length) return
+  busy.value = true
+  let done = 0
+  try {
+    for (const face of selected) {
+      if (base.value !== url) return
+      await postJSON(`${url}/${face.id}/reassign`, { target_id: target.person_id })
+      done++
+    }
+    message.value = `${done} reassignment review items queued. Open Apply to preview them.`
+    picking.value = false
+  } catch (e) { message.value = `${done} queued. ${(e as Error).message}` }
+  finally { busy.value = false }
+}
 const newestFirst = ref(false)
 try { newestFirst.value = localStorage.getItem('face-gallery-newest-first') === '1' } catch { /* optional preference */ }
 watch(newestFirst, value => {
@@ -77,6 +99,8 @@ onBeforeUnmount(() => { observer.disconnect(); timers.forEach(id => window.clear
 watch(base, async (url, _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
+  picking.value = false
+  message.value = ''
   gallery.value = null
   error.value = ''
   marked.value = new Set()
@@ -118,6 +142,11 @@ function saveMarks() {
         <label><input type="checkbox" v-model="newestFirst" /> Newest first</label>
         <label><input type="checkbox" v-model="onlyMarked" /> Marked only ({{ marked.size }})</label>
       </div>
+      <div v-if="marked.size" class="tools">
+        <button class="btn" :disabled="busy" @click="picking = true">Queue reassignment…</button>
+        <RouterLink to="/apply">Open Apply</RouterLink>
+      </div>
+      <p v-if="message" role="status">{{ message }}</p>
       <p class="muted">Click a face to mark it for inspection. Marks are saved in this tab.</p>
       <details v-if="gallery.missing && !onlyMarked" @toggle="showPhotos = ($event.currentTarget as HTMLDetailsElement).open">
         <summary>Show tagged photos without face boxes ({{ gallery.missing }})</summary>
@@ -149,6 +178,11 @@ function saveMarks() {
         </article>
       </div>
     </template>
+    <PersonPickerDialog v-if="picking" mode="reassign"
+      :source-label="`${marked.size} selected faces`" :space="String(route.params.space)"
+      :source-key="base" :busy="busy"
+      note="Queues reassignments. Apply writes them only when reassignments are enabled."
+      @confirm="target => queueActions(target)" @cancel="picking = false" />
   </section>
 </template>
 

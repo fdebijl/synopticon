@@ -4,16 +4,22 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from threading import BoundedSemaphore
-
+from typing import Annotated
 
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
-
-from .inspect_routes import resolve_frame, rotate_box
+from pydantic import BaseModel, Field
+from ..review.gallery import queue_action
+from ..geometry import resolve_frame, rotate_box
 from ..cluster.crossref import match_boxes
 from ..sync.downloads import original_path
 from ..syno import foto
 from ..syno.client import SynoError
+
+
+
+class GalleryTarget(BaseModel):
+    target_id: Annotated[int, Field(strict=True, gt=0)]
 
 
 def _preview_version(row):
@@ -50,6 +56,23 @@ def register_face_gallery(app, settings, conn, session):
     root = Path(settings.storage.crops_dir).resolve()
     decoders = BoundedSemaphore(2)
     headers = {"Cache-Control": "private, max-age=86400"}
+
+    def queue(space, person_id, face_id, target_id=None):
+        if space not in settings.nas.spaces:
+            return JSONResponse({"error": "Unknown library space"}, status_code=422)
+        c = conn()
+        try:
+            return queue_action(c, space, person_id, face_id, target_id)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        finally:
+            c.close()
+
+    @app.post("/api/face-gallery/{space}/{person_id}/{face_id}/reassign")
+    def queue_reassign(space: str, person_id: int, face_id: int, body: GalleryTarget):
+        return queue(space, person_id, face_id, body.target_id)
 
     @app.get("/api/face-gallery/people")
     def people():
