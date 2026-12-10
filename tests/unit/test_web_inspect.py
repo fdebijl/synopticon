@@ -785,10 +785,12 @@ def test_gallery_rotated_original_crops_the_matching_face(client, db, settings):
         assert red > 230 and blue < 30
 
 
-def test_gallery_has_no_edit_endpoint(client):
+def test_gallery_has_no_edit_endpoint(client, app):
+    assert not any(getattr(r, 'path', '').endswith('/edit') for r in app.routes
+                   if getattr(r, 'path', '').startswith('/api/face-gallery/'))
     assert client.post('/api/face-gallery/personal/7/8/edit', json={
         'action': 'delete', 'photo_id': 1, 'confirm': True, 'confirm_phrase': 'delete faces',
-    }).status_code == 404
+    }).status_code in (404, 405)
 
 
 def test_gallery_busy_decoder_returns_promptly(client, db, app, monkeypatch):
