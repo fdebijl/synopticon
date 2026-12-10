@@ -143,9 +143,9 @@ def _insert_review_row(conn, kind: str, payload: dict, status: str = "approved")
 def test_dryrun_writer_audits_without_any_network_call(respx_mock, nas_conn):
     writer = writeback.DryRunWriter(nas_conn)
 
-    r1 = writer.assign(1, 2, (0.1, 0.1, 0.2, 0.2))
-    r2 = writer.merge(10, [11], "Foo")
-    r3 = writer.rename(10, "Bar")
+    r1 = writer.assign("personal", 1, 2, (0.1, 0.1, 0.2, 0.2))
+    r2 = writer.merge("personal", 10, [11], "Foo")
+    r3 = writer.rename("personal", 10, "Bar")
     r4 = writer.delete_face("personal", 5, 10)
     r5 = writer.reassign("personal", 79940, 7185, "Hannah Lips", 103181)
 
@@ -180,8 +180,9 @@ def test_synowriter_assign_full_chain(respx_mock, client, nas_conn):
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     result = writer.assign(
+        "personal",
         103153,
         2660,
         (0.4008430182190183, 0.23976940730726903, 0.6994280869527612, 0.46366557859071184),
@@ -202,8 +203,8 @@ def test_synowriter_assign_add_face_failure_short_circuits(respx_mock, client, n
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(
         return_value=httpx.Response(200, json={"success": False, "error": {"code": 642}})
     )
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
-    result = writer.assign(1, 2, (0.1, 0.1, 0.2, 0.2))
+    writer = writeback.SynoWriter(client, nas_conn)
+    result = writer.assign("personal", 1, 2, (0.1, 0.1, 0.2, 0.2))
     assert result.success is False
     assert result.error_code == 642
     rows = audit.tail(nas_conn, limit=10)
@@ -225,7 +226,7 @@ def test_apply_reviewed_idempotent_skip_no_write(respx_mock, client, nas_conn):
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "assign",
@@ -266,7 +267,7 @@ def test_apply_reviewed_merge_idempotent_when_person_a_is_merged_side(
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "merge",
@@ -298,7 +299,7 @@ def test_apply_reviewed_circuit_breaker_stops_early(respx_mock, client, nas_conn
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     for i in range(7):
         _insert_review_row(
             nas_conn,
@@ -326,7 +327,7 @@ def test_apply_reviewed_circuit_breaker_stops_early(respx_mock, client, nas_conn
 def test_apply_reviewed_merge_gated_by_apply_merges(respx_mock, client, nas_conn):
     _bootstrap(respx_mock)
     # No entry.cgi route registered at all -- any merge/get call would error.
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "merge",
@@ -362,7 +363,7 @@ def test_apply_reviewed_merge_applies_when_enabled(respx_mock, client, nas_conn)
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "merge",
@@ -383,7 +384,7 @@ def test_apply_reviewed_merge_named_not_applied_by_apply_merges(respx_mock, clie
     # it needs its own apply_merges_named. No entry.cgi route is registered, so
     # any write/probe would raise.
     _bootstrap(respx_mock)
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "merge_named",
@@ -423,7 +424,7 @@ def test_apply_reviewed_merge_named_applies_when_gate_open(respx_mock, client, n
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "merge_named",
@@ -484,7 +485,7 @@ def test_apply_reviewed_skips_rows_on_deleted_photos(respx_mock, client, nas_con
     )
     _insert_review_row(nas_conn, "reassign", {**REASSIGN_PAYLOAD, "photo_id": 103153})
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     stats = writeback.apply_reviewed(
         nas_conn, writer, kinds=["assign", "reassign"], apply_reassigns=True
     )
@@ -516,7 +517,7 @@ def test_apply_reviewed_applies_low_confidence_as_assign(respx_mock, client, nas
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(
         nas_conn,
         "low_confidence",
@@ -542,7 +543,7 @@ def test_apply_reviewed_applies_low_confidence_as_assign(respx_mock, client, nas
 def test_apply_reviewed_reassign_gated_without_flag(respx_mock, client, nas_conn):
     _bootstrap(respx_mock)
     # No entry.cgi route registered -- the gate must trip before any NAS probe.
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=False)
@@ -573,7 +574,7 @@ def test_apply_reviewed_reassign_full_chain(respx_mock, client, nas_conn):
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
@@ -620,7 +621,7 @@ def test_apply_reviewed_reassign_uses_fresh_person_name(respx_mock, client, nas_
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
@@ -639,7 +640,7 @@ def test_apply_reviewed_reassign_idempotent_skip(respx_mock, client, nas_conn):
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
@@ -662,7 +663,7 @@ def test_apply_reviewed_reassign_face_gone_skips(respx_mock, client, nas_conn):
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
@@ -686,7 +687,7 @@ def test_apply_reviewed_reassign_separate_failure_marks_failed(respx_mock, clien
 
     respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
 
-    writer = writeback.SynoWriter(client, nas_conn, "personal")
+    writer = writeback.SynoWriter(client, nas_conn)
     _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
 
     stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
@@ -721,6 +722,91 @@ def test_apply_reviewed_reassign_person_filter(respx_mock, nas_conn):
             nas_conn, writer, kinds=["reassign"], person_id=pid, apply_reassigns=True
         )
         assert stats.considered == expected, f"person_id={pid}"
+
+
+def _assign_payload(space: str, photo_id: int, person_id: int) -> dict:
+    return {
+        "face_id": photo_id, "photo_id": photo_id, "space": space, "person_id": person_id,
+        "person_name": None, "bbox_normalized": [0.1, 0.1, 0.2, 0.2], "confidence": 0.9,
+    }
+
+
+def test_apply_reviewed_writes_each_item_to_its_own_space(respx_mock, nas_settings, nas_conn):
+    api_info = {
+        "success": True,
+        "data": {
+            **API_INFO["data"],
+            "SYNO.FotoTeam.Browse.Item": {"minVersion": 1, "maxVersion": 7, "path": "entry.cgi"},
+            "SYNO.FotoTeam.Browse.Person": {"minVersion": 1, "maxVersion": 3, "path": "entry.cgi"},
+        },
+    }
+    respx_mock.post(f"{NAS_BASE_URL}/webapi/query.cgi").mock(
+        return_value=httpx.Response(200, json=api_info)
+    )
+    respx_mock.post(f"{NAS_BASE_URL}/webapi/auth.cgi").mock(
+        return_value=httpx.Response(200, json=LOGIN_OK)
+    )
+    calls: list[tuple[str, str, str]] = []
+
+    def _dispatch(request):
+        form = _form(request)
+        method = form.get("method")
+        calls.append((method, form.get("api"), form.get("id_item") or form.get("id")))
+        if method == "list_face":
+            return httpx.Response(200, json=LIST_FACE_RESP_EMPTY)
+        if method == "add_face":
+            return httpx.Response(200, json=ADD_FACE_RESP)
+        raise AssertionError(f"unexpected call: method={method!r}")
+
+    respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
+    _insert_review_row(nas_conn, "assign", _assign_payload("shared", 501, 290))
+    _insert_review_row(nas_conn, "low_confidence", _assign_payload("personal", 502, 83))
+
+    with SynoClient(nas_settings, nas_conn) as c:
+        writeback.apply_reviewed(
+            nas_conn, writeback.SynoWriter(c, nas_conn), kinds=["assign", "low_confidence"]
+        )
+
+    add_faces = {item: api for method, api, item in calls if method == "add_face"}
+    assert add_faces == {
+        "501": "SYNO.FotoTeam.Browse.Person",
+        "502": "SYNO.Foto.Browse.Person",
+    }
+    prechecks = [api for method, api, _ in calls if method == "list_face"]
+    assert "SYNO.FotoTeam.Browse.Item" in prechecks
+    assert "SYNO.Foto.Browse.Item" in prechecks
+
+
+def test_apply_reviewed_space_filter_limits_rows(respx_mock, nas_conn):
+    writer = writeback.DryRunWriter(nas_conn)
+    _insert_review_row(nas_conn, "assign", _assign_payload("shared", 501, 290))
+    _insert_review_row(nas_conn, "assign", _assign_payload("personal", 502, 83))
+    _insert_review_row(
+        nas_conn,
+        "merge",
+        {
+            "person_a": {"space": "shared", "person_id": 10, "name": None},
+            "person_b": {"space": "shared", "person_id": 20, "name": "Bob"},
+            "evidence": {},
+        },
+    )
+
+    kinds = ["assign", "merge"]
+    assert writeback.apply_reviewed(nas_conn, writer, kinds, apply_merges=True).considered == 3
+    shared = writeback.apply_reviewed(nas_conn, writer, kinds, apply_merges=True, space="shared")
+    assert shared.considered == 2
+    personal = writeback.apply_reviewed(nas_conn, writer, kinds, apply_merges=True, space="personal")
+    assert personal.considered == 1
+
+
+def test_dry_run_records_target_space(respx_mock, nas_conn):
+    writer = writeback.DryRunWriter(nas_conn)
+    _insert_review_row(nas_conn, "assign", _assign_payload("shared", 501, 290))
+
+    writeback.apply_reviewed(nas_conn, writer, kinds=["assign"])
+
+    row = next(r for r in audit.tail(nas_conn, limit=5) if r["action"] == "dryrun.assign")
+    assert json.loads(row["params_json"])["space"] == "shared"
 
 
 def test_configure_apply_logging_is_idempotent(tmp_path):

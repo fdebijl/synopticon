@@ -147,7 +147,7 @@ Apply approved review items to the NAS. Dry-run unless `--apply` is given.
 | `--apply-merges` | off | Extra gate required before an ordinary `merge` (at least one unnamed side) is written. |
 | `--apply-merges-named` | off | Extra gate required before a `merge_named` — joining two people who *both* already have a name. Irreversible and destroys a human-assigned label, so it is deliberately not covered by `--apply-merges`. |
 | `--apply-reassigns` | off | Extra gate required before any reassign is written — it moves an existing (wrong) Synology face label to a different person via a single reversible `Person.separate` call. |
-| `--space TEXT` | `personal` | Space to write to. |
+| `--space TEXT` | all | Only apply items in one space. Each item is always written to its own space. |
 | `--report` | off | Print the audit trail afterward. |
 
 Every run (including dry-runs) appends a per-operation trace to `apply.log` in the project root, one line per writer call — useful for confirming what actually reached the NAS.
@@ -162,7 +162,7 @@ The one exception is `merge_named` (joining two already-named people): every suc
 | `--yes`, `-Y` | off | Skip the confirmation prompt (for scripted runs). |
 | `--apply-merges-named` | off | Include `merge_named` items. Required to apply them with `-Y`; interactively they get their own confirmation prompt instead. |
 | `--person-id INTEGER` | none | Scope to a single person id. |
-| `--space TEXT` | `personal` | Space to write to. |
+| `--space TEXT` | all | Only apply items in one space. Each item is always written to its own space. |
 | `--report` | off | Print the audit trail afterward. |
 
 ### `eval holdout`
