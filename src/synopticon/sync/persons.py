@@ -136,7 +136,15 @@ def sync_faces(
                 linked_id = store.link_photo_id(conn, space, photo_id)
                 on_skip(photo_id, exc.code, _item_web_url(client.settings, space, linked_id))
             continue
-        conn.execute("DELETE FROM syno_faces WHERE space = ? AND photo_id = ?", (space, photo_id))
+        # Keep surviving face rows and their cached previews across syncs.
+        live_ids = {f.face_id for f in faces}
+        existing = conn.execute(
+            "SELECT syno_face_id FROM syno_faces WHERE space=? AND photo_id=?", (space, photo_id)
+        ).fetchall()
+        for row in existing:
+            if row["syno_face_id"] not in live_ids:
+                conn.execute("DELETE FROM syno_faces WHERE space=? AND syno_face_id=?",
+                             (space, row["syno_face_id"]))
         for face in faces:
             x1, y1, x2, y2 = face.bbox.as_tuple()
             conn.execute(
