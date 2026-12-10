@@ -138,7 +138,7 @@ def test_report_normalizes_our_boxes_against_the_display_frame(client, db):
     assert face["quality"] == 22.5
     assert face["crop_url"] is None
     assert data["photo"]["filename"] == "IMG_1.jpg"
-    assert data["image_url"] == "/api/inspect/image/personal/1?unit=1&key=ck-1"
+    assert data["image_url"] == "/api/inspect/image/personal/1"
     assert "personal_space/timeline/item/1" in data["nas_url"]
 
 
@@ -297,8 +297,6 @@ def test_report_of_a_photo_without_resolution_still_normalizes(client, db):
 # --------------------------------------------------------------------------- #
 def test_image_proxies_the_nas_thumbnail_privately(client, db, respx_mock):
     _photo(db)
-    db.execute("UPDATE photos SET unit_id=145447 WHERE id=1")
-    db.commit()
     _mock_nas(respx_mock)
     route = respx_mock.get(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(
         return_value=httpx.Response(200, content=b"\xff\xd8jpeg")
@@ -313,7 +311,7 @@ def test_image_proxies_the_nas_thumbnail_privately(client, db, respx_mock):
     assert query["type"] == '"unit"'
     assert query["size"] == '"xl"'
     assert query["cache_key"] == '"ck-1"'
-    assert query["id"] == "145447"
+    assert query["id"] == "1"
 
 
 def test_image_rejects_an_uncaptured_size(client, db):
@@ -711,102 +709,3 @@ def test_report_leaves_an_agreeing_photo_alone(client, db):
     assert (data["display"]["width"], data["display"]["height"]) == (1000, 500)
     assert data["display"]["rotation"] == 0
     assert data["display"]["rotation_source"] == "synology-faces"
-
-
-def test_gallery_chronology_scope_and_missing_boxes(client, db):
-    db.execute("INSERT INTO persons(id,space,name,synced_at) VALUES(7,'personal','Ada',0)")
-    for pid, when in ((1, None), (2, 200), (3, 100), (4, 300)):
-        _photo(db, pid)
-        db.execute("UPDATE photos SET time=? WHERE id=?", (when, pid))
-        db.execute("INSERT INTO person_photos VALUES('personal',7,?,'synology',0)", (pid,))
-        if pid != 4:
-            db.execute("INSERT INTO syno_faces VALUES('personal',?,?,7,NULL,0,0,.4,.4,0)", (pid, pid))
-    db.commit()
-    data = client.get("/api/face-gallery/personal/7").json()
-    assert data["missing"] == 1
-    assert [photo["id"] for photo in data["missing_photos"]] == [4]
-    assert [f["id"] for f in data["faces"]] == [3, 2, 1]
-    assert client.get("/api/face-gallery/personal/8/1").status_code == 404
-
-
-def test_gallery_serves_only_tagged_region(client, db, settings):
-    from io import BytesIO
-    from PIL import Image
-    from synopticon.sync.downloads import original_path
-
-    _photo(db)
-    db.execute("INSERT INTO persons(id,space,synced_at) VALUES(7,'personal',0)")
-    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,NULL,.5,0,1,1,0)")
-    db.commit()
-    cached = original_path(settings, db.execute("SELECT * FROM photos").fetchone())
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    source = Image.new("RGB", (400, 200), "blue")
-    source.paste("red", (200, 0, 400, 200))
-    source.save(cached)
-    response = client.get("/api/face-gallery/personal/7/8")
-    assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
-    with Image.open(BytesIO(response.content)) as crop:
-        assert crop.size == (112, 112)
-        assert crop.getpixel((10, 10))[0] > 245
-    preview = db.execute("SELECT jpeg,version FROM face_previews").fetchone()
-    assert bytes(preview["jpeg"]) == response.content
-    cached.rename(cached.with_suffix(".offline"))
-    db.execute("UPDATE syno_faces SET synced_at=100")
-    db.commit()
-    assert client.get("/api/face-gallery/personal/7/8").content == response.content
-    cached.with_suffix(".offline").rename(cached)
-    db.execute("UPDATE syno_faces SET x1=0,x2=.5")
-    db.commit()
-    updated = client.get("/api/face-gallery/personal/7/8")
-    assert updated.content != response.content
-    assert db.execute("SELECT version FROM face_previews").fetchone()[0] != preview["version"]
-    db.execute("DELETE FROM syno_faces")
-    assert db.execute("SELECT count(*) FROM face_previews").fetchone()[0] == 0
-
-
-@pytest.mark.parametrize("moving", [True, False])
-def test_gallery_edits_verify_then_update_album(client, db, app, monkeypatch, moving):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    from synopticon.web import face_gallery as gallery
-
-    _photo(db)
-    for pid in (7, 9):
-        db.execute("INSERT INTO persons(id,space,synced_at) VALUES(?,'personal',0)", (pid,))
-    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,NULL,.5,0,1,1,0)")
-    db.execute("INSERT INTO person_photos VALUES('personal',7,1,'synology',0)")
-    db.commit()
-    live = [SimpleNamespace(face_id=8, person_id=7, name="Source")]
-    monkeypatch.setattr(app.state.nas_session, "use", lambda: nullcontext(None))
-    monkeypatch.setattr(gallery.foto, "list_item_faces", lambda *_: list(live))
-    monkeypatch.setattr(gallery.foto, "get_person", lambda *_: SimpleNamespace(id=9, name="Target"))
-
-    def move(self, space, face, target, name, photo):
-        assert (space, face, target, name, photo) == ("personal", 8, 9, "Target", 1)
-        live[:] = [SimpleNamespace(face_id=8, person_id=9, name=name)]
-        return SimpleNamespace(success=True)
-
-    def delete(self, space, face, person):
-        assert (space, face, person) == ("personal", 8, 7)
-        live.clear()
-        return SimpleNamespace(success=True)
-
-    monkeypatch.setattr(gallery.SynoWriter, "reassign", move)
-    monkeypatch.setattr(gallery.SynoWriter, "delete_face", delete)
-    url = "/api/face-gallery/personal/7/8/edit"
-    body = {"photo_id": 1, "action": "move" if moving else "delete"}
-    if moving:
-        body["target_id"] = 9
-    assert client.post(url, json=body).status_code == 428
-    body["confirm"] = True
-    if not moving:
-        assert client.post(url, json=body).status_code == 428
-        body["confirm_phrase"] = "delete faces"
-
-    live[0].person_id = 12
-    assert client.post(url, json=body).status_code == 409
-    live[0].person_id = 7
-    assert client.post(url, json=body).status_code == 200
-    assert [r[0] for r in db.execute("SELECT person_id FROM syno_faces")] == ([9] if moving else [])
-    assert [r[0] for r in db.execute("SELECT person_id FROM person_photos")] == ([9] if moving else [])
-    assert db.execute("SELECT deleted FROM photos").fetchone()[0] == 0

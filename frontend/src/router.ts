@@ -44,12 +44,6 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Apply' },
   },
   {
-    path: '/utilities/faces/:space/:personId',
-    name: 'face-gallery',
-    component: () => import('./views/FaceGalleryView.vue'),
-    meta: { title: 'Face gallery' },
-  },
-  {
     path: '/utilities',
     name: 'utilities',
     component: () => import('./views/UtilitiesView.vue'),

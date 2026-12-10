@@ -31,7 +31,6 @@ TABLES: tuple[str, ...] = (
     "persons",
     "person_photos",
     "syno_faces",
-    "face_previews",
     "faces",
     "embeddings",
     "cluster_runs",

@@ -54,9 +54,6 @@ defineExpose({ refresh })
         </option>
       </select>
       <button class="btn" :disabled="!selected">Start rescan</button>
-      <RouterLink v-if="selected" class="btn" :to="`/utilities/faces/${selected.space}/${selected.id}`">
-        Face gallery
-      </RouterLink>
     </form>
     <p v-if="options.length > 100" class="muted">Showing the first 100 matches. Filter by name or ID to narrow the list.</p>
     <template v-if="report">
