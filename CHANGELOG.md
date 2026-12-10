@@ -10,8 +10,19 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-10
+
+### Added
+
+- `eval holdout` and `eval corrupt` now report precision by confidence. Holdout gives precision and
+  coverage at confidence floors from 0.50 to 0.95, and corrupt gives the precision and recall of its
+  reassigns at the same floors, so you can see which bulk-approve floor is safe. (#175)
+
 ### Fixed
 
+- A group holding faces from both the Personal and a Shared Space no longer suggests the faces from
+  one space for a person in the other. Approving such a suggestion tagged the wrong person or failed
+  on apply. (#174)
 - Apply now writes each approved item to the space it belongs to. Before, every assign and merge
   went to the Personal Space unless you picked a space, so on a Shared Space library they failed
   with error 120. Picking a space on the Apply page (or `apply --space`) now only limits which items
@@ -365,7 +376,8 @@ First tagged release.
 - Writeback no longer mixed up the two people in a merge.
 - Running out of video memory in the CUDA pipeline.
 
-[Unreleased]: https://github.com/fdebijl/synopticon/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/fdebijl/synopticon/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/fdebijl/synopticon/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/fdebijl/synopticon/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/fdebijl/synopticon/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/fdebijl/synopticon/compare/v0.24.0...v0.25.0
