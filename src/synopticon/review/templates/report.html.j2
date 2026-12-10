@@ -149,5 +149,22 @@
 </div>
 {% if truncated.flags %}<p class="trunc">{{ truncated.flags }} more truncated.</p>{% endif %}
 
+{% if disagreements %}
+<h2>Existing identity disagreements ({{ disagreement_count }})</h2>
+<div class="grid">
+{% for e in disagreements %}
+  <div class="card">
+    {{ img(e.crop) }}
+    <div><strong>{{ e.current_person_name or e.current_person_id }}</strong></div>
+    <div class="muted">{{ e.space }} · photo {{ e.photo_id }} · Synology annotation {{ e.syno_face_id }}</div>
+    <p>{{ e.reason }}</p>
+    <div class="muted">Highest cosine similarity to current identity {{ '%.3f'|format(e.max_current_cosine) }}</div>
+  </div>
+{% endfor %}
+</div>
+{% if disagreement_count > disagreements|length %}
+<p class="trunc">{{ disagreement_count - disagreements|length }} more truncated.</p>
+{% endif %}
+{% endif %}
 </body>
 </html>

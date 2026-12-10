@@ -82,6 +82,7 @@ cw_iterations = 30
 seed = 42
 
 [crossref]
+flag_identity_disagreements = false # Read-only findings in synopticon report after clustering.
 majority = 0.60                     # vote fraction to map a cluster to a person
 min_labeled = 3
 min_cohesion = 0.38                 # a group looser than this is nobody, whatever its tags say
