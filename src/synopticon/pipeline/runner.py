@@ -29,9 +29,11 @@ from ..db import Connection, Row
 
 from ..config import Settings
 from ..db import store
+from ..db.annotation_assessments import JOIN_CURRENT, assessment_version
 from ..links import item_url, syno_web_base
 from ..progress import get_emitter
 from . import align, restore
+from .annotation_validation import assess_photo
 from .detect.base import Detection
 from .detect.merge import union
 from .embed.ensemble import MAGFACE_NAME, EmbeddingEnsemble, fuse
@@ -140,6 +142,7 @@ def _fetch_work(
     limit: int | None,
     photo_id: int | None,
     retry_skipped: bool = False,
+    validation_version: str | None = None,
 ) -> list[Row]:
     if photo_id is not None:
         # Explicit reprocess: bypass the extract_log skip filter.
@@ -147,14 +150,23 @@ def _fetch_work(
             "SELECT * FROM photos WHERE space = ? AND id = ? AND deleted = 0",
             (space, photo_id),
         ).fetchall()
-    sql = (
-        "SELECT p.* FROM photos p "
-        "LEFT JOIN extract_log e ON e.space = p.space AND e.photo_id = p.id "
-        "WHERE p.deleted = 0 AND p.type IN ('photo', 'live') AND p.space = ? "
-        "AND (e.pipeline_version IS NULL OR e.pipeline_version != ? "
-        "     OR e.cache_key IS NOT p.cache_key) "
+    stale_extract = (
+        "e.pipeline_version IS NULL OR e.pipeline_version != ? OR e.cache_key IS NOT p.cache_key"
     )
-    params: list = [space, version]
+    sql = (
+        f"SELECT p.*, CASE WHEN {stale_extract} THEN 0 ELSE 1 END AS validation_only "
+        "FROM photos p LEFT JOIN extract_log e ON e.space = p.space AND e.photo_id = p.id "
+        "WHERE p.deleted = 0 AND p.type IN ('photo', 'live') AND p.space = ? "
+        f"AND (({stale_extract}) "
+    )
+    params: list = [version, space, version]
+    if validation_version is not None:
+        sql += (
+            f"OR EXISTS (SELECT 1 FROM syno_faces s {JOIN_CURRENT} "
+            "WHERE s.space = p.space AND s.photo_id = p.id AND a.syno_face_id IS NULL) "
+        )
+        params.append(validation_version)
+    sql += ") "
     if not retry_skipped:
         sql += f"AND NOT EXISTS ({_UNREADABLE_MATCH}) "
         params.append(version)
@@ -310,7 +322,8 @@ def run_extract(
 
     crops_dir = settings.storage.crops_dir
     stats = ExtractStats()
-    rows = _fetch_work(conn, space, version, limit, photo_id, retry_skipped)
+    validation = assessment_version(settings) if settings.detection.validate_annotations else None
+    rows = _fetch_work(conn, space, version, limit, photo_id, retry_skipped, validation)
     if photo_id is None and not retry_skipped:
         stats.unreadable = _count_unreadable(conn, space, version)
         if stats.unreadable:
@@ -329,10 +342,21 @@ def run_extract(
     # noise to the same log.
     for i, row in enumerate(tqdm(rows, desc="extract", unit="photo", disable=emitter.enabled)):
         try:
-            _process_photo(
-                conn, settings, row, space, version, detector, ensemble,
-                fetch_original, crops_dir, restoration_on, restore_fn, stats, cv2,
-            )
+            img = load_image_bgr(fetch_original(row))
+            if photo_id is not None or not row["validation_only"]:
+                conn.execute(
+                    "DELETE FROM annotation_assessments WHERE space = ? AND photo_id = ?",
+                    (space, row["id"]),
+                )
+                _process_photo(
+                    conn, settings, row, space, version, detector, ensemble,
+                    img, crops_dir, restoration_on, restore_fn, stats, cv2,
+                )
+            if validation is not None:
+                assess_photo(conn, settings, row, validation, img, detector)
+                conn.execute(
+                    "DELETE FROM extract_skips WHERE space = ? AND photo_id = ?", (space, row["id"]),
+                )
             conn.commit()
             stats.photos_processed += 1
         except Exception as exc:  # noqa: BLE001 - one bad photo must not abort the run
@@ -382,12 +406,10 @@ def _record_unreadable(conn: Connection, space: str, row: Row, version: str, rea
 
 def _process_photo(
     conn, settings, row, space, version, detector, ensemble,
-    fetch_original, crops_dir, restoration_on, restore_fn, stats, cv2,
+    img_bgr, crops_dir, restoration_on, restore_fn, stats, cv2,
 ) -> None:
     pid = int(row["id"])
     cache_key = row["cache_key"] if "cache_key" in row.keys() else None
-    path = fetch_original(row)
-    img_bgr = load_image_bgr(path)
 
     dets = detector.detect(img_bgr)
 

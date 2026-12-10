@@ -388,3 +388,144 @@ def test_photo_id_tries_an_unreadable_photo_anyway(env, tmp_path):
     fetch, _ = _undecodable(tmp_path)
     _run_with(env, fetch)
     assert _run_with(env, good_fetch, photo_id=1).photos_processed == 1
+
+
+def _annotation(conn, sid, box, photo=1):
+    conn.execute(
+        "INSERT INTO syno_faces (space, syno_face_id, photo_id, person_id, x1, y1, x2, y2, synced_at) "
+        "VALUES ('personal', ?, ?, 9, ?, ?, ?, ?, 1)",
+        (sid, photo, *box),
+    )
+
+
+def test_validation_reuses_extraction_and_current_annotation_assessments(env, monkeypatch):
+    from synopticon.cluster.crossref import label_faces_with_ids
+    from synopticon.db.annotation_assessments import list_assessments
+
+    conn, settings, fetch = env
+    _run(env)
+    initial_ids = [r[0] for r in conn.execute("SELECT face_id FROM faces ORDER BY face_id")]
+    _annotation(conn, 10, (0.1, 0.1, 0.3, 0.3))
+    _annotation(conn, 20, (0.5, 0.5, 0.7, 0.7))  # YOLO-only detection
+    _annotation(conn, 30, (0.7, 0.1, 0.9, 0.3))  # Synology-only box
+    conn.execute("UPDATE syno_faces SET synced_at = 10")
+    conn.commit()
+    assert len(label_faces_with_ids(conn, settings)[0]) == 2
+
+    settings.detection.validate_annotations = True
+    checked = []
+    original = runner.assess_photo
+
+    def track(*args):
+        checked.append(args[2]["id"])
+        return original(*args)
+
+    monkeypatch.setattr(runner, "assess_photo", track)
+
+    class CropDetector:
+        def detect(self, img):
+            return []
+
+    def extract():
+        return run_extract(
+            conn, settings, fetch,
+            detector_factory=CropDetector, ensemble_factory=FakeEnsemble,
+        )
+
+    assert extract().photos_processed == 1
+    assert [r[0] for r in conn.execute("SELECT face_id FROM faces ORDER BY face_id")] == initial_ids
+    assert [(a["syno_face_id"], a["verdict"]) for a in list_assessments(conn, settings)] == [
+        (10, "usable"), (20, "uncertain"), (30, "uncertain"),
+    ]
+    excluded = set()
+    assert label_faces_with_ids(conn, settings, excluded=excluded) == (
+        {initial_ids[0]: ("personal", 9)}, {initial_ids[0]: 10},
+    )
+    assert excluded == {initial_ids[1]}
+
+    conn.execute("UPDATE syno_faces SET synced_at = 11")
+    conn.commit()
+    assert extract().photos_processed == 0
+    assert checked == [1]
+
+    conn.execute("UPDATE syno_faces SET person_id = 12 WHERE syno_face_id = 10")
+    conn.commit()
+    assert not label_faces_with_ids(conn, settings)[0]
+    assert extract().photos_processed == 1
+    assert label_faces_with_ids(conn, settings)[0] == {initial_ids[0]: ("personal", 12)}
+
+    settings.detection.min_face_px += 1
+    assert not label_faces_with_ids(conn, settings)[0]
+    assert extract().photos_processed == 1
+    conn.execute("UPDATE photos SET cache_key = 'new' WHERE id = 1")
+    conn.commit()
+    assert all(a["face_id"] is None for a in list_assessments(conn, settings))
+    assert extract().photos_processed == 1
+
+
+def test_validation_closes_photo_level_fallback(env):
+    from synopticon.cluster.crossref import label_faces
+
+    conn, settings, _ = env
+    _run(env)
+    conn.execute("DELETE FROM faces WHERE detector = 'yolo'")
+    conn.execute(
+        "INSERT INTO person_photos (space, photo_id, person_id, synced_at) "
+        "VALUES ('personal', 1, 9, 1)"
+    )
+    assert len(label_faces(conn, settings)) == 1
+    settings.detection.validate_annotations = True
+    assert label_faces(conn, settings) == {}
+
+
+def test_crop_assessments_abstain_on_textured_negatives_and_difficult_faces():
+    from synopticon.pipeline.annotation_validation import assess_box
+
+    # Synthetic pixels exercise decisions with model outcomes stubbed:
+    # pet/object textures and a detector-missed occluded face stay uncertain.
+    y, x = np.indices((160, 160))
+    img = np.repeat(((x + 2 * y) % 256)[:, :, None], 3, axis=2).astype(np.uint8)
+    box = (0.25, 0.25, 0.75, 0.75)
+
+    class Detector:
+        def __init__(self, mode):
+            self.mode = mode
+
+        def detect(self, crop):
+            if self.mode == "none":
+                return []
+            border = (crop.shape[0] - 80) // 2
+            return [Detection(
+                (border, border, 80, 80), 0.85 if self.mode == "landmarked" else 0.5,
+                landmarks=_LM if self.mode == "landmarked" else None, detector="scrfd",
+            )]
+
+    pet = np.repeat(((x * y) % 80 + 60)[:, :, None], 3, axis=2).astype(np.uint8)
+    occluded = img.copy()
+    occluded[80:120, 40:120] = 128
+    for fixture, pixels in (("pet", pet), ("textured object", img), ("occluded face", occluded)):
+        assert assess_box(pixels, box, Detector("none"), None, 0.65)[0] == "uncertain", fixture
+    assert assess_box(img, box, Detector("weak"), None, 0.65)[0] == "uncertain"
+    verdict, _, fid = assess_box(img, box, Detector("landmarked"), None, 0.65)
+    assert (verdict, fid) == ("usable", None)  # real crop evidence without an embedding
+    assert assess_box(img, box, Detector("landmarked"), (41, (40, 40, 120, 120), .4, False, "yolo"), .65)[2] == 41
+
+    img[40:120, 40:120] = 128
+    assert assess_box(img, box, Detector("none"), None, 0.65)[0] == "high_confidence_non_face"
+    img[:] = 128
+    assert assess_box(img, box, Detector("none"), None, 0.65)[0] == "uncertain"
+
+
+def test_unreadable_annotation_is_uncertain(env, tmp_path):
+    from synopticon.db.annotation_assessments import list_assessments
+
+    conn, settings, _ = env
+    settings.detection.validate_annotations = True
+    _annotation(conn, 10, (0.1, 0.1, 0.3, 0.3))
+    conn.commit()
+    broken = tmp_path / "broken.jpg"
+    broken.write_bytes(b"corrupt")
+    assert _run((conn, settings, lambda row: broken)).skipped == 1
+    finding = next(list_assessments(conn, settings))
+    assert finding["verdict"] == "uncertain"
+    assert "could not read" in finding["reason"]
