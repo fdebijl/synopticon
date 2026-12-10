@@ -709,3 +709,122 @@ def test_report_leaves_an_agreeing_photo_alone(client, db):
     assert (data["display"]["width"], data["display"]["height"]) == (1000, 500)
     assert data["display"]["rotation"] == 0
     assert data["display"]["rotation_source"] == "synology-faces"
+
+
+def test_gallery_chronology_scope_and_missing_boxes(client, db):
+    db.execute("INSERT INTO persons(id,space,name,synced_at) VALUES(7,'personal','Ada',0)")
+    for pid, when in ((1, None), (2, 200), (3, 100), (4, 300)):
+        _photo(db, pid)
+        db.execute("UPDATE photos SET time=? WHERE id=?", (when, pid))
+        db.execute("INSERT INTO person_photos VALUES('personal',7,?,'synology',0)", (pid,))
+        if pid != 4:
+            db.execute("INSERT INTO syno_faces VALUES('personal',?,?,7,NULL,0,0,.4,.4,0)", (pid, pid))
+    db.commit()
+    data = client.get("/api/face-gallery/personal/7").json()
+    assert data["missing"] == 1
+    assert [photo["id"] for photo in data["missing_photos"]] == [4]
+    assert [f["id"] for f in data["faces"]] == [3, 2, 1]
+    assert client.get("/api/face-gallery/personal/8/1").status_code == 404
+
+
+def test_gallery_serves_only_tagged_region(client, db, settings):
+    from io import BytesIO
+    from PIL import Image
+    from synopticon.sync.downloads import original_path
+
+    _photo(db)
+    db.execute("INSERT INTO persons(id,space,synced_at) VALUES(7,'personal',0)")
+    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,NULL,.5,0,1,1,0)")
+    db.commit()
+    cached = original_path(settings, db.execute("SELECT * FROM photos").fetchone())
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    source = Image.new("RGB", (400, 200), "blue")
+    source.paste("red", (200, 0, 400, 200))
+    source.save(cached)
+    response = client.get("/api/face-gallery/personal/7/8")
+    assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
+    with Image.open(BytesIO(response.content)) as crop:
+        assert crop.size == (112, 112)
+        assert crop.getpixel((10, 10))[0] > 245
+    preview = db.execute("SELECT jpeg,version FROM face_previews").fetchone()
+    assert bytes(preview["jpeg"]) == response.content
+    cached.rename(cached.with_suffix(".offline"))
+    db.execute("UPDATE syno_faces SET synced_at=100")
+    db.commit()
+    assert client.get("/api/face-gallery/personal/7/8").content == response.content
+    cached.with_suffix(".offline").rename(cached)
+    db.execute("UPDATE syno_faces SET x1=0,x2=.5")
+    db.commit()
+    updated = client.get("/api/face-gallery/personal/7/8")
+    assert updated.content != response.content
+    assert db.execute("SELECT version FROM face_previews").fetchone()[0] != preview["version"]
+    db.execute("DELETE FROM syno_faces")
+    assert db.execute("SELECT count(*) FROM face_previews").fetchone()[0] == 0
+
+
+def test_gallery_rotated_original_crops_the_matching_face(client, db, settings):
+    from io import BytesIO
+    from PIL import Image
+    from synopticon.sync.downloads import original_path
+
+    _photo(db, width=100, height=200, orientation=6)
+    _face(db, x=10, y=20, w=20, h=20)
+    db.execute("INSERT INTO persons(id,space,synced_at) VALUES(7,'personal',0)")
+    # This tag is a quarter turn clockwise from the local detection.
+    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,NULL,.8,.1,.9,.3,0)")
+    db.commit()
+    cached = original_path(settings, db.execute('SELECT * FROM photos').fetchone())
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new('RGB', (100, 200), 'blue')
+    image.paste('red', (10, 20, 30, 40))
+    image.save(cached)
+    response = client.get('/api/face-gallery/personal/7/8')
+    assert response.status_code == 200
+    with Image.open(BytesIO(response.content)) as crop:
+        red, _, blue = crop.getpixel((10, 10))
+        assert red > 230 and blue < 30
+
+
+def test_gallery_has_no_edit_endpoint(client, app):
+    assert not any(getattr(r, 'path', '').endswith('/edit') for r in app.routes
+                   if getattr(r, 'path', '').startswith('/api/face-gallery/'))
+    assert client.post('/api/face-gallery/personal/7/8/edit', json={
+        'action': 'delete', 'photo_id': 1, 'confirm': True, 'confirm_phrase': 'delete faces',
+    }).status_code in (404, 405)
+
+
+def test_gallery_busy_decoder_returns_promptly(client, db, app, monkeypatch):
+    _photo(db)
+    db.execute("INSERT INTO persons(id,space,synced_at) VALUES(7,'personal',0)")
+    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,NULL,.5,0,1,1,0)")
+    db.commit()
+    # The route closes over its semaphore: exhaust it to model a busy NAS.
+    route = next(r for r in app.routes if getattr(r, 'path', '') == '/api/face-gallery/{space}/{person_id}/{face_id}')
+    semaphore = dict(zip(route.endpoint.__code__.co_freevars, (c.cell_contents for c in route.endpoint.__closure__)))['decoders']
+    assert semaphore.acquire(False) and semaphore.acquire(False)
+    try:
+        response = client.get('/api/face-gallery/personal/7/8')
+        assert response.status_code == 503
+        assert response.headers['retry-after'] == '1'
+    finally:
+        semaphore.release()
+        semaphore.release()
+
+
+
+def test_gallery_reassignment_queues_without_writing_nas(client, db, app, monkeypatch):
+    _photo(db, width=100, height=200, orientation=6)
+    fid = _face(db, x=10, y=20, w=20, h=20)
+    for person, name in ((7, 'Source'), (9, 'Target')):
+        db.execute("INSERT INTO persons(id,space,name,show,synced_at) VALUES(?,'personal',?,1,0)", (person, name))
+    db.execute("INSERT INTO syno_faces VALUES('personal',8,1,7,'Source',.8,.1,.9,.3,0)")
+    db.commit()
+    monkeypatch.setattr(app.state.nas_session, 'use', lambda: pytest.fail('Queue actions must never contact NAS'))
+    response = client.post('/api/face-gallery/personal/7/8/reassign', json={'target_id': 9})
+    assert response.status_code == 200 and response.json()['kind'] == 'reassign'
+    row = db.execute("SELECT kind,payload_json,status FROM review_queue").fetchone()
+    payload = json.loads(row['payload_json'])
+    assert row['kind'] == 'reassign' and row['status'] == 'approved'
+    assert payload['face_id'] == fid and payload['syno_face_id'] == 8
+    assert payload['person_id'] == 9 and payload['from_person_id'] == 7
+    assert db.execute('SELECT person_id FROM syno_faces').fetchone()[0] == 7

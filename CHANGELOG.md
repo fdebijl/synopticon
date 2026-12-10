@@ -10,6 +10,15 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- The face gallery can queue face reassignments for Apply.
+
+### Added
+
+- A read-only chronological face gallery links each person’s synced face assignments to Inspect,
+  with cached previews and tab-local inspection marks.
+
 ## [0.28.0] - 2026-12-10
 
 ### Added
