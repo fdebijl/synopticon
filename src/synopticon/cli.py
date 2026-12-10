@@ -365,6 +365,36 @@ def extract(
 
 
 @app.command()
+def person_rescan(space: str = typer.Option(...), person_id: int = typer.Option(..., min=1)):
+    """Rescan the synced photos of one person and report possible assignment mistakes."""
+    from synopticon.pipeline.person_scan import save_report, scan_person
+    from synopticon.sync.downloads import BudgetedFetch
+    from synopticon.syno.client import SynoClient
+
+    settings = _settings()
+    if space not in settings.nas.spaces:
+        raise typer.BadParameter("Choose a configured library space.")
+    conn = _conn(settings)
+    try:
+        if not conn.execute(
+            "SELECT 1 FROM persons WHERE space=? AND id=? AND deleted=0", (space, person_id)
+        ).fetchone():
+            raise typer.BadParameter("Person is missing from this space. Sync the library first.")
+        with SynoClient(settings, conn) as client:
+            fetch = BudgetedFetch(conn, client, settings)
+            try:
+                report = scan_person(conn, settings, space, person_id, fetch)
+            finally:
+                if not settings.storage.keep_originals:
+                    fetch.finish()
+        path = save_report(settings.storage.data_dir / "person-scans", report)
+        typer.echo(f"Scanned {report['photos']} photos; {report['flagged']} flagged. Report: {path}")
+        get_emitter().result(stats={k: report[k] for k in ("photos", "matched", "flagged")})
+    finally:
+        conn.close()
+
+
+@app.command()
 def benchmark(
     limit: int = typer.Option(25, help="Number of photos to time (default: 25)."),
     photo_id: int = typer.Option(None, help="Benchmark a single photo id."),

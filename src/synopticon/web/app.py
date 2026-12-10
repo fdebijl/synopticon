@@ -1984,6 +1984,29 @@ def create_app(
 
     register_security_routes(app, settings, conn, limiter, allowlist, trusted_proxies)
 
+    @app.get("/api/person-rescan/people")
+    def rescan_people():
+        c = conn()
+        try:
+            return [
+                {"id": row["id"], "space": row["space"], "name": row["name"]}
+                for row in c.execute(
+                    "SELECT space, id, name FROM persons WHERE deleted=0 ORDER BY name, space, id"
+                )
+                if row["space"] in settings.nas.spaces
+            ]
+        finally:
+            c.close()
+
+    @app.get("/api/person-rescan/report/{space}/{person_id}")
+    def person_rescan_report(space: str, person_id: int):
+        if space not in settings.nas.spaces or person_id <= 0:
+            return JSONResponse({"error": "Invalid rescan target"}, status_code=422)
+        path = settings.storage.data_dir / "person-scans" / f"{space}-{person_id}.json"
+        if not path.is_file():
+            return JSONResponse(None)
+        return FileResponse(path, media_type="application/json")
+
     from .quickmerger import register_quickmerger_routes
 
     register_quickmerger_routes(app, settings, conn)
