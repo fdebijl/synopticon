@@ -10,6 +10,11 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Rescan one person’s synced photos to review possible face misassignments, from Utilities
+  or `person-rescan`. Reports compare faces across distinct photos without changing the NAS. (#195)
+
 ## [0.27.0] - 2026-11-20
 
 ### Fixed

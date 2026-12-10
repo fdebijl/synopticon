@@ -84,3 +84,44 @@ def test_next_original_loads_during_inference_and_failures_stay_with_photo(db_he
     assert fetched_next.is_set()
     assert [r["photo_id"] for r in report["findings"]] == [1, 2, 3]
     assert [r["reason"] for r in report["findings"]][::2] == ["No synced face box for this person"] * 2
+
+
+def test_spread_references_do_not_bias_a_true_match_low():
+    # Distinct reference vectors have pairwise cosine 0.6. Their centroid is
+    # shorter than one, but the query has cosine 0.75 to its unit direction.
+    references = np.zeros((10, 12))
+    references[:, 0] = np.sqrt(.6)
+    references[np.arange(10), np.arange(1, 11)] = np.sqrt(.4)
+    centroid = references.mean(axis=0)
+    centroid /= np.linalg.norm(centroid)
+    query = .75 * centroid
+    query[-1] = np.sqrt(1 - .75**2)
+    samples = [(i, i, v) for i, v in enumerate(references)] + [(10, 99, query)]
+    assert not any(r['face_id'] == 99 for r in score_faces(samples, .7))
+
+
+def test_per_photo_means_are_normalized_before_equal_weighting():
+    query = np.array([1., 0.])
+    samples = [(0, 0, query)]
+    for photo in range(1, 4):
+        samples.extend([(photo, photo*2, np.array([.6, .8])),
+                        (photo, photo*2+1, np.array([.6, -.8]))])
+    assert not any(r['face_id'] == 0 for r in score_faces(samples, .9))
+
+
+def test_rescan_matches_quarter_turned_photo(monkeypatch):
+    from types import SimpleNamespace
+    from synopticon.pipeline import person_scan
+
+    detection = SimpleNamespace(bbox=(10., 20., 20., 20.))
+    detector = SimpleNamespace(detect=lambda _: [detection])
+    tags = [dict(syno_face_id=8, person_id=7, x1=.8, y1=.1, x2=.9, y2=.3)]
+    monkeypatch.setattr(person_scan, '_aligned_crop', lambda *_: np.zeros((112, 112, 3)))
+    monkeypatch.setattr(person_scan, 'fuse', lambda _: np.array([[1., 0.]]))
+    ensemble = SimpleNamespace(run=lambda _: (None,))
+    samples, issues = person_scan._scan_image(
+        np.zeros((200, 100, 3)), tags, 7, 42, detector, ensemble,
+        dict(width=100, height=200, orientation=6),
+    )
+    assert not issues
+    assert [(p, f) for p, f, _ in samples] == [(42, 8)]

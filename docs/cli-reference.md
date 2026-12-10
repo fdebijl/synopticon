@@ -61,6 +61,20 @@ Scan synced photos, record every face found, and compute ensemble embeddings (re
 | `--space TEXT` | all configured | Limit to one space. |
 | `--retry-skipped` | off | Also retry photos an earlier run could not read. Normally a photo whose file isn't a decodable image (a camera RAW, for instance) is left out until its file or the pipeline changes, so it isn't downloaded and rejected on every run. A NAS or disk failure is always retried. |
 
+### `person-rescan`
+
+Detect faces in one person’s synced photos and compare each tagged face with that person’s
+faces in at least three other photos. Each reference photo has equal weight. This reads the
+NAS without changing assignments; low similarity is a review candidate, not a verdict.
+
+```bash
+synopticon person-rescan --space personal --person-id 123
+```
+
+The last completed report is saved to `data/person-scans/<space>-<person-id>.json`.
+Utilities → Rescan a person runs the same command and links findings to Inspect.
+Unreadable photos, unmatched faces and insufficient references are reported separately.
+
 ### `cluster` (*Group faces*)
 Group all detected faces by person and cross-reference them against Synology persons. Writes a new grouping run. No options.
 

@@ -96,6 +96,9 @@ SQLite (`data/synopticon.db`) is the default and needs no configuration; Postgre
 - `SYNO.Foto.*` (personal) and `SYNO.FotoTeam.*` (shared) are mirrored; every row carries a `space` and `client.api_name(space, suffix)` picks the namespace.
 - Resolve deep links through `db/store.py::link_photo_id`, or a link to a stacked photo lands on the homepage. (ADR 02)
 
+Per-person rescan reports are stored in `data/person-scans/`, one JSON report per library
+space and person. Rescans read the NAS without changing assignments.
+
 ### Pipeline (`pipeline/`)
 
 - `pipeline_version` (model manifest + detection config) gates re-extraction; per-photo state is in `extract_log`. Each photo is one atomic transaction, so crash-resume is by construction.

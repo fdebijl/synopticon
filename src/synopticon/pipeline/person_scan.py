@@ -11,6 +11,7 @@ import numpy as np
 
 from ..cluster.crossref import match_boxes
 from ..progress import get_emitter
+from ..geometry import resolve_frame, rotate_box
 from .embed.ensemble import EmbeddingEnsemble, fuse
 from .runner import CompositeDetector, _aligned_crop, load_image_bgr, skip_reason
 
@@ -20,13 +21,17 @@ def score_faces(samples, threshold):
     groups = defaultdict(list)
     for photo, _, vector in samples:
         groups[photo].append(vector)
-    means = {photo: np.mean(group, axis=0) for photo, group in groups.items()}
+    def unit(vector):
+        norm = np.linalg.norm(vector)
+        return vector / norm if norm > 0 else np.zeros_like(vector)
+
+    means = {photo: unit(np.mean(group, axis=0)) for photo, group in groups.items()}
     total = sum(means.values())
     results = []
     for photo, face, vector in samples:
         score = None
         if len(means) >= 4:
-            score = float(vector @ ((total - means[photo]) / (len(means) - 1)))
+            score = float(unit(vector) @ unit(total - means[photo]))
         if score is None or score < threshold:
             results.append({
                 "photo_id": photo, "face_id": face, "score": score,
@@ -35,15 +40,20 @@ def score_faces(samples, threshold):
     return results
 
 
-def _scan_image(img, tags, person_id, pid, detector, ensemble):
+def _scan_image(img, tags, person_id, pid, detector, ensemble, photo=None):
     samples, issues = [], []
     targets = {t["syno_face_id"] for t in tags if t["person_id"] == person_id}
     height, width = img.shape[:2]
     detections = detector.detect(img)
+    faces = [dict(zip(("x", "y", "w", "h"), detection.bbox)) for detection in detections]
+    frame, rotation, _ = resolve_frame(
+        photo if photo is not None else {"width": width, "height": height}, faces, tags
+    )
     boxes = []
-    for j, detection in enumerate(detections):
-        x, y, w, h = detection.bbox
-        boxes.append((j, (x / width, y / height, (x+w) / width, (y+h) / height)))
+    for j, face in enumerate(faces):
+        box = rotate_box({"x": face["x"] / frame[0], "y": face["y"] / frame[1],
+                          "w": face["w"] / frame[0], "h": face["h"] / frame[1]}, rotation)
+        boxes.append((j, (box["x"], box["y"], box["x"] + box["w"], box["y"] + box["h"])))
     pairs = match_boxes(boxes, [
         (t["syno_face_id"], (t["x1"], t["y1"], t["x2"], t["y2"])) for t in tags
     ])
@@ -71,6 +81,7 @@ def scan_person(conn, settings, space, person_id, fetch):
         detector = CompositeDetector.from_settings(settings.storage.models_dir, settings)
         ensemble = EmbeddingEnsemble(settings.storage.models_dir, settings.inference)
     emitter = get_emitter()
+    emitter.phase("person-rescan")
     def collect(photo, future, completed):
         try:
             matched, findings = future.result()
@@ -100,7 +111,7 @@ def scan_person(conn, settings, space, person_id, fetch):
             if pending is not None:
                 collect(photos[i - 1], pending, i)
             if future is None:
-                future = pool.submit(_scan_image, img, tags, person_id, photo["id"], detector, ensemble)
+                future = pool.submit(_scan_image, img, tags, person_id, photo["id"], detector, ensemble, photo)
                 del img
             pending = future
         if pending is not None:

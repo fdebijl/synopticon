@@ -42,7 +42,9 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, get_args
+
+from ..config import Space
 
 from synopticon.cpu import available_cores
 
@@ -354,7 +356,7 @@ def _build_reset(params: dict) -> list[str]:
 def _build_person_rescan(params: dict) -> list[str]:
     space = _str(params, "space")
     person_id = params.get("person_id")
-    if space not in ("personal", "shared") or type(person_id) is not int or person_id <= 0:
+    if space not in get_args(Space) or type(person_id) is not int or person_id <= 0:
         raise JobParamError("Choose a space and a positive integer person_id")
     return ["person-rescan", "--space", space, "--person-id", str(person_id)]
 
