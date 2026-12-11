@@ -6,8 +6,7 @@ it, or skip. Every route lives under ``/api/quickmerger/*`` and every write goes
 through :class:`~synopticon.syno.writeback.SynoWriter` with the ``quickmerger``
 action prefix, so the audit trail says which surface issued it.
 
-Safety (this is the only GUI surface that writes to the NAS outside the
-review-queue apply path — do not weaken):
+QuickMerger write safeguards:
 
 * Every write needs an explicit ``confirm: true`` in the request body; without
   it the route answers 428, the same consent code the job layer uses.
@@ -112,6 +111,10 @@ class _PersonCache:
         with self._lock:
             self._entries[space] = (time.monotonic(), persons)
 
+    def invalidate(self, space: str) -> None:
+        with self._lock:
+            self._entries.pop(space, None)
+
     def drop_person(self, space: str, person_id: int) -> None:
         with self._lock:
             entry = self._entries.get(space)
@@ -127,7 +130,7 @@ def register_quickmerger_routes(
     app,
     settings: Settings,
     conn: Callable[[], Connection],
-) -> None:
+) -> Callable[[str], None]:
     """Attach the QuickMerger API to ``app``.
 
     ``conn`` is ``create_app``'s per-request connection factory (used for the
@@ -190,6 +193,7 @@ def register_quickmerger_routes(
         )
 
     # -- read ------------------------------------------------------------- #
+    @app.get("/api/utilities/persons/status")
     @app.get("/api/quickmerger/status")
     def api_quickmerger_status():
         nas = settings.nas
@@ -225,10 +229,10 @@ def register_quickmerger_routes(
                     )
                     if not (p.name or "").strip()
                 ]
+                cache.put(resolved, people)
         except SynoError as exc:
             return _nas_error(exc)
 
-        cache.put(resolved, people)
         return {"space": resolved, "persons": people, "cached": False}
 
     @app.get("/api/quickmerger/thumb")
@@ -435,3 +439,5 @@ def register_quickmerger_routes(
             "target_id": target_id,
             "name": target.name or "",
         }
+
+    return cache.invalidate
