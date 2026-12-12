@@ -310,6 +310,12 @@ class InferenceConfig(BaseModel):
 
 
 class DetectionConfig(BaseModel):
+    validate_annotations: bool = Field(
+        default=False,
+        title="Validate Existing Face Annotations",
+        description="Inspect synced face boxes during extraction before using them as identity evidence.",
+    )
+
     scales: list[float] = Field(
         default_factory=lambda: [1.0, 2.0],
         title="SCRFD Scales",

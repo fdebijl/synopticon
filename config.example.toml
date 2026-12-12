@@ -53,6 +53,8 @@ batch_size = 16
 # biggest lever first. Any change to this section bumps the pipeline version, so
 # already-processed photos are automatically re-extracted on the next run.
 [detection]
+validate_annotations = false       # Validate synced boxes during extract. Inspect with
+                                   # synopticon annotation-assessments (read-only JSON lines).
 scales = [1.0]                      # multi-scale detection passes. The 2.0 upscale
                                     # pass boosts recall on small/distant faces but
                                     # is a common false-positive source (cubic

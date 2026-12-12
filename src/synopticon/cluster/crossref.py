@@ -19,6 +19,8 @@ from ..db import Connection
 
 from ..config import Settings
 from ..db import store
+from ..db.annotation_assessments import list_assessments
+from ..face_boxes import MATCH_IOU, _iou, match_boxes
 from ..progress import get_emitter
 from . import chinese_whispers, graph, hdbscan_alt
 
@@ -28,54 +30,6 @@ PersonKey = tuple[str, int]  # (space, person_id)
 # --------------------------------------------------------------------------- #
 # Ground-truth labelling
 # --------------------------------------------------------------------------- #
-def _iou(box: tuple[float, float, float, float], other: tuple) -> float:
-    ax1, ay1, ax2, ay2 = box
-    bx1, by1, bx2, by2 = other
-    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-    iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
-    inter = iw * ih
-    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
-    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
-    union = area_a + area_b - inter
-    return inter / union if union > 0 else 0.0
-
-
-#: IoU at which one of our boxes and one of Synology's are the same face.
-MATCH_IOU = 0.3
-
-
-def match_boxes(
-    ours: list[tuple[int, tuple[float, float, float, float]]],
-    theirs: list[tuple[int, tuple[float, float, float, float]]],
-    min_iou: float = MATCH_IOU,
-) -> list[tuple[int, int, float]]:
-    """Greedy one-to-one pairing of two box lists, best pair first.
-
-    ``ours`` and ``theirs`` are ``(key, (x1, y1, x2, y2))`` in one coordinate
-    space. The rule :func:`label_faces_with_ids` labels with, exposed so that
-    diagnostics report the pairs clustering sees. Returns
-    ``[(our_key, their_key, iou)]``; a key absent from it went unmatched.
-    """
-    pairs = []
-    for okey, obox in ours:
-        for ti, (_, tbox) in enumerate(theirs):
-            iou = _iou(tuple(obox), tuple(tbox))
-            if iou >= min_iou:
-                pairs.append((iou, okey, ti))
-    pairs.sort(reverse=True)
-    used_ours: set = set()
-    used_theirs: set[int] = set()
-    out: list[tuple[int, int, float]] = []
-    for iou, okey, ti in pairs:
-        if okey in used_ours or ti in used_theirs:
-            continue
-        used_ours.add(okey)
-        used_theirs.add(ti)
-        out.append((okey, theirs[ti][0], iou))
-    return out
-
-
 def _load_face_meta(conn: Connection) -> dict[int, dict]:
     """face_id -> {space, photo_id, detector, bbox_norm:[x1,y1,x2,y2]} in normalized coords."""
     dims: dict[tuple[str, int], tuple[int, int]] = {}
@@ -114,7 +68,7 @@ def label_faces(conn: Connection, settings: Settings) -> dict[int, PersonKey]:
 
 
 def label_faces_with_ids(
-    conn: Connection, settings: Settings
+    conn: Connection, settings: Settings, *, excluded: set[int] | None = None,
 ) -> tuple[dict[int, PersonKey], dict[int, int]]:
     """Map our detected faces to ground-truth persons.
 
@@ -128,6 +82,10 @@ def label_faces_with_ids(
     faces are ineligible for reassignment (nothing to separate).
     """
     meta = _load_face_meta(conn)
+    assessments = (
+        {(r["space"], r["syno_face_id"]): r for r in list_assessments(conn, settings)}
+        if settings.detection.validate_annotations else None
+    )
 
     # Group our faces by (space, photo_id).
     faces_by_photo: dict[tuple[str, int], list[int]] = {}
@@ -137,17 +95,18 @@ def label_faces_with_ids(
     # Syno faces (with a person) by (space, photo_id).
     syno_by_photo: dict[tuple[str, int], list[dict]] = {}
     photos_with_syno: set[tuple[str, int]] = set()
-    for row in conn.execute(
-        "SELECT space, syno_face_id, photo_id, person_id, x1, y1, x2, y2 FROM syno_faces"
-    ):
+    box_sql = "SELECT space, syno_face_id, photo_id, person_id, x1, y1, x2, y2 FROM syno_faces"
+    if assessments is not None:
+        box_sql += " ORDER BY syno_face_id"
+    for row in conn.execute(box_sql):
         key = (row["space"], int(row["photo_id"]))
         photos_with_syno.add(key)
-        if row["person_id"] is None:
+        if row["person_id"] is None and assessments is None:
             continue
         syno_by_photo.setdefault(key, []).append(
             {
                 "syno_face_id": int(row["syno_face_id"]),
-                "person_id": int(row["person_id"]),
+                "person_id": row["person_id"],
                 "box": (
                     float(row["x1"]),
                     float(row["y1"]),
@@ -163,23 +122,23 @@ def label_faces_with_ids(
     # Face-level IoU matching (greedy, best pair first).
     for key, syno_list in syno_by_photo.items():
         space = key[0]
-        our = [fid for fid in faces_by_photo.get(key, []) if meta[fid]["bbox_norm"]]
-        pairs = []
-        for fid in our:
-            for si, sf in enumerate(syno_list):
-                iou = _iou(tuple(meta[fid]["bbox_norm"]), sf["box"])
-                if iou >= 0.3:
-                    pairs.append((iou, fid, si))
-        pairs.sort(reverse=True)
-        used_faces: set[int] = set()
-        used_syno: set[int] = set()
-        for iou, fid, si in pairs:
-            if fid in used_faces or si in used_syno:
-                continue
-            used_faces.add(fid)
-            used_syno.add(si)
-            labels[fid] = (space, syno_list[si]["person_id"])
-            syno_face_ids[fid] = syno_list[si]["syno_face_id"]
+        our = [(fid, tuple(meta[fid]["bbox_norm"])) for fid in faces_by_photo.get(key, [])
+               if meta[fid]["bbox_norm"]]
+        for fid, si, _ in match_boxes(our, [(i, sf["box"]) for i, sf in enumerate(syno_list)]):
+            sf = syno_list[si]
+            if assessments is not None:
+                assessment = assessments.get((space, sf["syno_face_id"]))
+                if not assessment or assessment["verdict"] != "usable" or assessment["face_id"] != fid:
+                    if excluded is not None:
+                        excluded.add(fid)
+                    continue
+            if sf["person_id"] is not None:
+                labels[fid] = (space, int(sf["person_id"]))
+                syno_face_ids[fid] = sf["syno_face_id"]
+
+    if assessments is not None:
+        # Without a synced face box the photo tag cannot be validated.
+        return labels, syno_face_ids
 
     # Photo-level fallback.
     person_photos_by_photo: dict[tuple[str, int], list[int]] = {}
@@ -872,6 +831,12 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
     emitter.phase("cluster.load")
     face_ids, X = graph.load_fused(conn, settings)
 
+    excluded: set[int] = set()
+    all_labels, all_syno_ids = label_faces_with_ids(conn, settings, excluded=excluded)
+    if excluded:
+        keep = ~np.isin(face_ids, list(excluded))
+        face_ids, X = face_ids[keep], X[keep]
+
     emitter.phase("cluster.graph")
     indices, sims = graph.build_or_load_graph(settings, face_ids, X)
 
@@ -879,7 +844,6 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
     labels = _cluster_labels(indices, sims, settings)
 
     emitter.phase("cluster.crossref")
-    all_labels, all_syno_ids = label_faces_with_ids(conn, settings)
     present = set(int(f) for f in face_ids.tolist())
     label_map = {fid: pk for fid, pk in all_labels.items() if fid in present}
     syno_face_ids = {
