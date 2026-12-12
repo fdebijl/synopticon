@@ -66,6 +66,8 @@ def generate(conn: Connection, settings: Settings, run_id: int) -> Path:
         (run_id,),
     ).fetchall()
 
+    run = conn.execute("SELECT params_json FROM cluster_runs WHERE run_id = ?", (run_id,)).fetchone()
+    findings = json.loads(run["params_json"]).get("identity_disagreements", []) if run else []
     face_crops = _face_crops(conn)
 
     def crop_for(fid) -> str | None:
@@ -73,6 +75,8 @@ def generate(conn: Connection, settings: Settings, run_id: int) -> Path:
         if not fc:
             return None
         return _crop_rel(fc["crop_path"], report_dir, crops_dir)
+
+    disagreements = [{**item, "crop": crop_for(item["face_id"])} for item in findings[:SECTION_CAP]]
 
     counts_by_kind: dict[str, int] = {}
     sections: dict[str, list[dict]] = {
@@ -150,6 +154,8 @@ def generate(conn: Connection, settings: Settings, run_id: int) -> Path:
         counts_by_kind=counts_by_kind,
         sections=sections,
         truncated=truncated,
+        disagreements=disagreements,
+        disagreement_count=len(findings),
     )
 
     index_path = report_dir / "index.html"

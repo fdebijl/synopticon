@@ -804,3 +804,118 @@ def test_person_with_too_few_tags_is_not_a_target():
     result = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
 
     assert 9 not in _nearest(result)
+
+
+@pytest.mark.parametrize(
+    "case, expected, reassigned",
+    [
+        ("strong_disagreement", True, False),
+        ("disabled", False, False),
+        ("sparse", False, False),
+        ("same_day_burst", False, False),
+        ("same_photo", False, False),
+        ("child_years_apart", False, False),
+        ("old_child_group_with_one_recent_example", False, False),
+        ("lookalike_with_close_current_reference", False, False),
+        ("occluded_probe", False, False),
+        ("no_cluster_corroboration", False, False),
+        ("actual_reassignment", False, True),
+    ],
+)
+def test_identity_disagreement_requires_independent_corroboration(case, expected, reassigned):
+    current = ("personal", 10)
+    other = ("personal", 20)
+    specs = [(i, [1, 0, 0]) for i in range(1, 6)] + [(i, [0, 1, 0]) for i in range(6, 9)]
+    cluster_ids = [0] * 5 + [1] * 3
+    label_map = {i: current for i in range(1, 7)}
+    syno_ids = {i: 100 + i for i in label_map}
+    if case == "sparse":
+        del label_map[3], label_map[4], label_map[5]
+        del syno_ids[3], syno_ids[4], syno_ids[5]
+    if case == "actual_reassignment":
+        specs += [(i, [0, 1, 0]) for i in range(9, 12)]
+        cluster_ids += [1] * 3
+        label_map.update({i: other for i in range(7, 12)})
+        syno_ids.update({i: 100 + i for i in range(7, 12)})
+    if case == "no_cluster_corroboration":
+        cluster_ids[6:] = [2, 3]
+    if case == "lookalike_with_close_current_reference":
+        specs[4] = (5, [0.65, 0.75, 0])
+
+    face_ids, X, labels, lm, meta = _core_inputs(specs, cluster_ids, label_map)
+    for i, m in meta.items():
+        m.update(taken_at=(19000 + 7 * i) * 86400, reliable_face=True)
+    if case == "same_day_burst":
+        for i in range(1, 6):
+            meta[i]["taken_at"] = 19000 * 86400
+    if case == "same_photo":
+        for i in range(1, 6):
+            meta[i]["photo_id"] = meta[6]["photo_id"]
+    if case in ("child_years_apart", "old_child_group_with_one_recent_example"):
+        for i in range(1, 6 if case == "child_years_apart" else 5):
+            meta[i]["taken_at"] -= 3 * 365 * 86400
+    if case == "occluded_probe":
+        meta[6]["reliable_face"] = False
+
+    settings = load_settings(crossref={"flag_identity_disagreements": case != "disabled"})
+    result = crossref._crossref_core(
+        face_ids, X, labels, lm, settings, meta, set(), syno_face_ids=syno_ids
+    )
+    assert bool(result.identity_disagreements) == expected
+    assert bool(result.reassigns) == reassigned
+    if expected:
+        (item,) = result.identity_disagreements
+        assert item["syno_face_id"] == 106
+        assert item["current_person_id"] == 10
+        assert item["reference_face_ids"] == [1, 2, 3, 4, 5]
+        assert item["peer_face_ids"] == [7, 8]
+        assert item["max_current_cosine"] == 0
+        assert "person_id" not in item
+        assert all(row["payload"]["face_id"] != 6 for row in result.assigns)
+
+
+def test_disagreement_report_stays_out_of_decisions(db_helpers, tmp_settings, monkeypatch):
+    import json
+
+    from synopticon.cluster.identity_review import has_front_facing_landmarks
+    from synopticon.review.report import generate
+
+    h = db_helpers
+    h.insert_person("personal", 10, "Current identity")
+    landmarks = np.array([[120, 130], [160, 130], [140, 148], [125, 165], [155, 165]], dtype=np.float32)
+    assert has_front_facing_landmarks(landmarks)
+    profile = landmarks.copy()
+    profile[2, 0] = 155
+    assert not has_front_facing_landmarks(profile)
+    for i in range(1, 9):
+        h.insert_photo("personal", i)
+        h.conn.execute("UPDATE photos SET time = ? WHERE id = ?", ((19000 + 7 * i) * 86400, i))
+        fid = h.insert_face("personal", i, 100, 100, 100, 100)
+        h.conn.execute(
+            "UPDATE faces SET detector = 'scrfd', det_score = .9, landmarks = ? WHERE face_id = ?",
+            (landmarks.tobytes(), fid),
+        )
+        if i <= 6:
+            h.insert_syno_face("personal", i + 100, i, 10, (0.1, 0.1, 0.2, 0.2))
+    h.commit()
+    X = np.array([[1., 0.]] * 5 + [[0., 1.]] * 3, dtype=np.float32)
+    monkeypatch.setattr(crossref.graph, "load_fused", lambda *_: (np.arange(1, 9), X))
+    monkeypatch.setattr(crossref.graph, "build_or_load_graph", lambda *_: (None, None))
+    monkeypatch.setattr(crossref, "_cluster_labels", lambda *_: np.array([0] * 5 + [1] * 3))
+    tmp_settings.crossref.flag_identity_disagreements = True
+    run = crossref.run_clustering(h.conn, tmp_settings)
+    report = generate(h.conn, tmp_settings, run)
+    assert "Existing identity disagreements (1)" in report.read_text()
+    assert "Synology annotation 106" in report.read_text()
+    assert "Current identity" in report.read_text()
+    assert report.with_name("decisions.jsonl").read_text() == ""
+    assert h.conn.execute("SELECT COUNT(*) FROM review_queue").fetchone()[0] == 0
+
+    h.conn.execute(
+        "INSERT INTO review_queue (run_id, kind, payload_json, created_at) VALUES (?, 'reassign', ?, 0)",
+        (run, json.dumps({"space": "personal", "face_id": 6, "syno_face_id": 106,
+                          "from_person_id": 10, "person_id": 20})),
+    )
+    h.commit()
+    next_run = crossref.run_clustering(h.conn, tmp_settings)
+    assert "Existing identity disagreements" not in generate(h.conn, tmp_settings, next_run).read_text()
