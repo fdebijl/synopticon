@@ -375,6 +375,10 @@ class _StubClient:
     def version_for(self, api, default):
         return default
 
+    def call(self, api, method, **params):
+        assert api.endswith(".Browse.Item") and method == "get" and params["id"] == [1]
+        return {"list": [{"id": 1, "additional": {"thumbnail": {"unit_id": 42, "cache_key": "fresh"}}}]}
+
     def stream(self, api, method, **params):
         self.calls.append((api, method, params))
         yield self.payload
@@ -403,7 +407,7 @@ def test_render_photo_draws_on_the_thumbnail(lib, ctx):
     legend = out.structured["legend"]
     assert {o["face_id"] for o in legend["ours"]} == {lib.faces["p1_alice"], lib.faces["p1_extra"]}
     assert {s["syno_face_id"] for s in legend["synology"]} == {1, 2}
-    assert client.calls and client.calls[0][2]["id"] == 1
+    assert client.calls and client.calls[0][2]["id"] == 42
     json.dumps(out.structured)
 
 

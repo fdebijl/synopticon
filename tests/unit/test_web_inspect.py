@@ -138,7 +138,7 @@ def test_report_normalizes_our_boxes_against_the_display_frame(client, db):
     assert face["quality"] == 22.5
     assert face["crop_url"] is None
     assert data["photo"]["filename"] == "IMG_1.jpg"
-    assert data["image_url"] == "/api/inspect/image/personal/1"
+    assert data["image_url"] == "/api/inspect/image/personal/1?unit=1&key=ck-1"
     assert "personal_space/timeline/item/1" in data["nas_url"]
 
 
@@ -297,6 +297,8 @@ def test_report_of_a_photo_without_resolution_still_normalizes(client, db):
 # --------------------------------------------------------------------------- #
 def test_image_proxies_the_nas_thumbnail_privately(client, db, respx_mock):
     _photo(db)
+    db.execute("UPDATE photos SET unit_id=145447 WHERE id=1")
+    db.commit()
     _mock_nas(respx_mock)
     route = respx_mock.get(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(
         return_value=httpx.Response(200, content=b"\xff\xd8jpeg")
@@ -311,7 +313,7 @@ def test_image_proxies_the_nas_thumbnail_privately(client, db, respx_mock):
     assert query["type"] == '"unit"'
     assert query["size"] == '"xl"'
     assert query["cache_key"] == '"ck-1"'
-    assert query["id"] == "1"
+    assert query["id"] == "145447"
 
 
 def test_image_rejects_an_uncaptured_size(client, db):

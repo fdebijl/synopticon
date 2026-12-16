@@ -1425,14 +1425,9 @@ def render_photo(ctx: ToolContext, args: dict) -> ToolOutput:
         report = photo_report(conn, ctx.settings, space, photo_id)
         if report is None:
             raise ToolError(f"photo {space}/{photo_id} is not in the local library")
-        cache_key = (
-            conn.execute(
-                "SELECT cache_key FROM photos WHERE space = ? AND id = ?", (space, photo_id)
-            ).fetchone()["cache_key"]
-            or ""
-        )
-
-    data, source = _fetch_photo(ctx, space, photo_id, cache_key)
+    data, source = _fetch_photo(
+        ctx, space, photo_id, report["photo"]["cache_key"] or "", report["photo"]["unit_id"]
+    )
 
     from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -1517,14 +1512,14 @@ def render_photo(ctx: ToolContext, args: dict) -> ToolOutput:
     )
 
 
-def _fetch_photo(ctx: ToolContext, space: str, photo_id: int, cache_key: str) -> tuple[bytes, str]:
+def _fetch_photo(ctx: ToolContext, space: str, photo_id: int, cache_key: str, unit_id: int | None) -> tuple[bytes, str]:
     from ...syno import foto
     from ...syno.client import SynoError
 
     try:
         with ctx.nas_session.use() as client:
             data = b"".join(
-                foto.download_item_thumbnail(client, space, photo_id, cache_key, "xl")
+                foto.download_item_thumbnail(client, space, photo_id, cache_key, "xl", unit_id=unit_id)
             )
         return data, "synology thumbnail"
     except SynoError as exc:
