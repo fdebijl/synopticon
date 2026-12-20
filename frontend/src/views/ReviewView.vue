@@ -4,7 +4,7 @@
 // and Focus are two projections over it (the old dual-DOM / clone hack dies).
 //
 // Owns: items[] + total + a session-local decision per item; kind/status filters
-// and the two "hide unnamed" toggles; the grid|focus view (persisted to
+// and the "hide" toggles; the grid|focus view (persisted to
 // localStorage "reviewView" and the ?view=focus query param, dropped for grid);
 // offset infinite scroll (page size 100); a session-local undo stack (u);
 // keyboard flow y/n/s/j/k + ←/→ in focus; suggested-name editing; and refreshing
@@ -70,6 +70,7 @@ const status = ref(sanitizeStatus(route.query.status))
 const view = ref<'grid' | 'focus'>(resolveInitialView())
 const hideUnnamed = ref(readFlag('hideUnnamed'))
 const hideUnnamedMerges = ref(readFlag('hideUnnamedMerges'))
+const hideHiddenTargets = ref(readFlag('hideHiddenTargets'))
 const legendOpen = ref(false)
 
 function readFlag(key: string): boolean {
@@ -102,13 +103,14 @@ const pendingCount = computed(() =>
   Object.values(counts.value.pending ?? {}).reduce((a, b) => a + b, 0),
 )
 
-// Items shown in the grid / carousel (filtered by the two "hide unnamed"
-// toggles). Filtered-out items are simply not rendered — equivalent to the old
+// Items shown in the grid / carousel (filtered by the "hide" toggles).
+// Filtered-out items are simply not rendered — equivalent to the old
 // body-class display:none, but reactive.
 const renderedItems = computed(() =>
   items.value.filter((it) => {
     if (hideUnnamed.value && it.unnamed_target) return false
     if (hideUnnamedMerges.value && it.unnamed_merge) return false
+    if (hideHiddenTargets.value && it.target_hidden) return false
     return true
   }),
 )
@@ -409,9 +411,10 @@ watch(view, (v) => {
   if (v === 'focus') maybePrefetch()
 })
 
-watch([hideUnnamed, hideUnnamedMerges], () => {
+watch([hideUnnamed, hideUnnamedMerges, hideHiddenTargets], () => {
   writeFlag('hideUnnamed', hideUnnamed.value)
   writeFlag('hideUnnamedMerges', hideUnnamedMerges.value)
+  writeFlag('hideHiddenTargets', hideHiddenTargets.value)
   select(0)
 })
 
@@ -555,6 +558,13 @@ onMounted(async () => {
         <label class="check muted">
           Hide merges between unnamed
           <input type="checkbox" v-model="hideUnnamedMerges" /> 
+        </label>
+        <label
+          class="check muted"
+          title="Hide assigns, low-confidence assigns and reassigns whose target person is hidden in Synology Photos"
+        >
+          Hide suggestions for hidden people
+          <input type="checkbox" v-model="hideHiddenTargets" /> 
         </label>
       </div>
     </div>

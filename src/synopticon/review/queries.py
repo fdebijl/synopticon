@@ -174,12 +174,9 @@ def _face_photo_map(
 # --------------------------------------------------------------------------- #
 def hidden_persons(conn: Connection) -> set[tuple[str, int]]:
     """``(space, person_id)`` pairs that are hidden on the NAS (persons.show=0)."""
-    return {
-        (r["space"], int(r["id"]))
-        for r in conn.execute(
-            "SELECT space, id FROM persons WHERE show = 0 AND deleted = 0"
-        )
-    }
+    from ..cluster.crossref import load_hidden_persons
+
+    return load_hidden_persons(conn)
 
 
 def person_faces(

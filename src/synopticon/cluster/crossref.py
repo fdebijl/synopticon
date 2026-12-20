@@ -795,6 +795,23 @@ def load_known_persons(conn: Connection) -> set[PersonKey]:
     }
 
 
+def load_hidden_persons(conn: Connection) -> set[PersonKey]:
+    """Persons hidden in Synology Photos (``persons.show = 0``)."""
+    return {
+        (row["space"], int(row["id"]))
+        for row in conn.execute(
+            "SELECT space, id FROM persons WHERE show = 0 AND deleted = 0"
+        )
+    }
+
+
+def _suppressed_for_hidden(kind: str, mode: str) -> bool:
+    """Whether ``[crossref] hidden_persons`` drops a ``kind`` aimed at a hidden person."""
+    if mode == "skip":
+        return True
+    return mode == "confident_only" and kind == "low_confidence"
+
+
 def _load_person_names(conn: Connection) -> dict[PersonKey, str | None]:
     return {
         (row["space"], int(row["id"])): row["name"]
@@ -900,6 +917,9 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
 
     existing = _existing_identities(conn)
     enabled = set(settings.crossref.proposal_kinds)
+    hidden_mode = settings.crossref.hidden_persons
+    hidden = load_hidden_persons(conn) if hidden_mode != "suggest" else set()
+    hidden_skipped = 0
     ts = store.now()
 
     params = {
@@ -943,6 +963,9 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
         fid = item["payload"]["face_id"]
         if item["kind"] not in enabled or (fid, pk[1]) in existing["assign"]:
             continue
+        if pk in hidden and _suppressed_for_hidden(item["kind"], hidden_mode):
+            hidden_skipped += 1
+            continue
         existing["assign"].add((fid, pk[1]))
         payload = dict(item["payload"])
         payload["person_name"] = name_of(pk)
@@ -956,6 +979,9 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
         pk = item["person_key"]
         fid = item["payload"]["face_id"]
         if "reassign" not in enabled or (fid, pk[1]) in existing["reassign"]:
+            continue
+        if pk in hidden and _suppressed_for_hidden("reassign", hidden_mode):
+            hidden_skipped += 1
             continue
         existing["reassign"].add((fid, pk[1]))
         payload = dict(item["payload"])
@@ -1012,11 +1038,19 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
         f"{queue_inserts} new review item(s) queued (cross-run duplicates skipped)",
         phase="cluster.persist",
     )
+    if hidden_skipped:
+        emitter.log(
+            "info",
+            f"cluster run {run_id}: {hidden_skipped} suggestion(s) for people hidden in "
+            f"Synology Photos left out (crossref.hidden_persons = {hidden_mode})",
+            phase="cluster.persist",
+        )
     emitter.result(
         stats={
             "run_id": run_id,
             "clusters": len(result.clusters),
             "queue_inserts": int(queue_inserts),
+            "hidden_skipped": hidden_skipped,
         }
     )
     return run_id

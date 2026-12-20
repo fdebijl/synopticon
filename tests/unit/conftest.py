@@ -148,10 +148,10 @@ def db_helpers(tmp_path):
             (pid, space, w, h, store.now()),
         )
 
-    def insert_person(space, pid, name=None):
+    def insert_person(space, pid, name=None, show=None):
         conn.execute(
-            "INSERT INTO persons (id, space, name, synced_at) VALUES (?,?,?,?)",
-            (pid, space, name, store.now()),
+            "INSERT INTO persons (id, space, name, show, synced_at) VALUES (?,?,?,?,?)",
+            (pid, space, name, show, store.now()),
         )
 
     def insert_person_photo(space, person_id, photo_id):

@@ -10,6 +10,7 @@ Everything lives in `config.toml` (see [`config.example.toml`](../config.example
 - `inference.job_threads` / `inference.job_nice` — how much of the machine a job launched from the web GUI may take. By default a job gets `nproc - 1` BLAS/OpenMP threads and runs at niceness 10, which keeps the GUI responsive while it works; see [Jobs and the GUI's responsiveness](adr/06_job-subprocess-execution.md).
 - `[clustering]` / `[crossref]` — the face-grouping tuning surface; change and re-run `synopticon recluster --set clustering.edge_threshold=0.47` cheaply.
 - `crossref.proposal_kinds` — which suggestion kinds (`assign`, `low_confidence`, `reassign`, `merge`, `merge_named`, `new_person`) Group faces adds to the review queue; all by default. Untick one in Settings → Crossref to stop it being suggested.
+- `crossref.hidden_persons` — what Group faces suggests for people you hid in Synology Photos (strangers, background faces): `suggest` (default, same as anyone else), `confident_only` (confident tags and moves only, no low-confidence ones) or `skip` (nothing). Merges, and moving a face *out* of a hidden person, are never affected. Suggestions already in the queue stay; the review page's "Hide suggestions for hidden people" toggle hides those.
 
 ## Database backend
 

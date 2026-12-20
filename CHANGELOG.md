@@ -10,6 +10,13 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- A Crossref setting, `hidden_persons`, for people you hid in Synology Photos. `confident_only`
+  stops low-confidence suggestions for them and `skip` stops all suggestions that tag or move a face
+  to them; the default `suggest` keeps today's behaviour. Merges are not affected. The review page
+  also has a "Hide suggestions for hidden people" toggle. (#208)
+
 ## [0.28.0] - 2026-12-10
 
 ### Added
