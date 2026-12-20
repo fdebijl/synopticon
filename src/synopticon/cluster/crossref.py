@@ -259,6 +259,7 @@ def _crossref_core(
     *,
     syno_face_ids: dict[int, int] | None = None,
     known_persons: set[PersonKey] | None = None,
+    one_per_photo: bool = True,
 ) -> ClusterResult:
     cfg = settings.crossref
     labels = _relabel_contiguous(labels)
@@ -400,6 +401,8 @@ def _crossref_core(
                     continue
                 if y_pk[0] != x_pk[0] or meta["space"] != x_pk[0]:
                     continue  # cannot move a face across spaces
+                if (x_pk[0], x_pk[1], meta["photo_id"]) in person_photos:
+                    continue  # X already holds another face on this photo
                 conf = float((X[pos] @ x_mat.T).mean()) if x_mat.shape[0] else 0.0
                 if conf < cfg.assign_sim:
                     continue  # a weak "Synology is wrong" claim is noise
@@ -531,6 +534,8 @@ def _crossref_core(
     for fid, (pk, conf) in nearest_predicted.items():
         predicted_person[fid] = pk
         predicted_confidence[fid] = conf
+    if one_per_photo:
+        assigns, reassigns = _split_kinds(_one_per_photo([*assigns, *reassigns]))
 
     return ClusterResult(
         face_ids=face_ids,
@@ -542,6 +547,33 @@ def _crossref_core(
         predicted_person=predicted_person,
         reassigns=reassigns,
         predicted_confidence=predicted_confidence,
+    )
+
+
+def _one_per_photo(items: list[dict]) -> list[dict]:
+    """Keep the most confident proposal per (space, photo, target person).
+
+    Two faces in one photo cannot both be the same person, whichever path
+    proposed them. Ties go to the lower face id; survivors keep their order.
+    """
+    best: dict[tuple[str, int, PersonKey], dict] = {}
+    for item in items:
+        p = item["payload"]
+        key = (p["space"], p["photo_id"], item["person_key"])
+        held = best.get(key)
+        if held is None or (item["confidence"], -p["face_id"]) > (
+            held["confidence"], -held["payload"]["face_id"]
+        ):
+            best[key] = item
+    kept = {id(item) for item in best.values()}
+    return [item for item in items if id(item) in kept]
+
+
+def _split_kinds(items: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(assigns, reassigns)."""
+    return (
+        [a for a in items if a["kind"] != "reassign"],
+        [a for a in items if a["kind"] == "reassign"],
     )
 
 
@@ -632,7 +664,7 @@ def _nearest_person(
     total = sum(len(p) for p in probes.values())
     done = 0
     predicted: dict[int, tuple[PersonKey, float]] = {}
-    best_by_photo: dict[tuple[str, int, PersonKey], dict] = {}
+    found: list[dict] = []
     for space, positions in sorted(probes.items()):
         persons = sorted(tagged[space])
         pidx = {pk: j for j, pk in enumerate(persons)}
@@ -674,11 +706,6 @@ def _nearest_person(
                 meta = face_meta[fid]
                 if (pk[0], pk[1], meta["photo_id"]) in person_photos:
                     continue
-                # Two faces in one photo cannot both be the same person.
-                key = (space, meta["photo_id"], pk)
-                held = best_by_photo.get(key)
-                if held is not None and held["confidence"] >= best:
-                    continue
                 payload = {
                     "face_id": fid,
                     "photo_id": meta["photo_id"],
@@ -707,11 +734,11 @@ def _nearest_person(
                         from_person_name=None,
                         from_similarity=None if from_j is None else float(scores[row, from_j]),
                     )
-                best_by_photo[key] = item
+                found.append(item)
             done += len(chunk)
     emitter.progress("cluster.nearest", total, total)
 
-    found = sorted(best_by_photo.values(), key=lambda a: a["payload"]["face_id"])
+    found.sort(key=lambda a: a["payload"]["face_id"])
     assigns = [a for a in found if a["kind"] == "low_confidence"]
     reassigns = [a for a in found if a["kind"] == "reassign"]
     emitter.log(
