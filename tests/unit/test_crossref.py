@@ -467,6 +467,46 @@ def test_retargeted_assign_does_not_resurrect_the_old_suggestion(
     assert identities == [(4, 200)]
 
 
+def test_open_suggestion_blocks_the_same_person_on_another_face_of_its_photo(
+    db_helpers, tmp_settings
+):
+    import json
+
+    h = db_helpers
+    h.insert_person("personal", 100, "Alice")
+    for i in range(4):
+        h.insert_photo("personal", i)
+        h.insert_face("personal", i, 100, 100, 200, 200)
+    for fid in range(1, 5):
+        h.insert_embedding(fid, "arcface", [1.0, 0.0, 0.0, 0.0])
+    for si, photo in enumerate([0, 1, 2]):
+        h.insert_syno_face("personal", si + 1, photo, 100, (0.1, 0.1, 0.3, 0.3))
+    h.commit()
+    crossref.run_clustering(h.conn, tmp_settings)  # pending (4, Alice) on photo 3
+
+    # A second untagged Alice-like face turns up on that same photo.
+    h.insert_face("personal", 3, 500, 500, 600, 600)
+    h.insert_embedding(5, "arcface", [1.0, 0.0, 0.0, 0.0])
+    h.commit()
+
+    def queued():
+        return sorted(
+            json.loads(r["payload_json"])["face_id"]
+            for r in h.conn.execute(
+                "SELECT payload_json FROM review_queue WHERE kind IN ('assign','low_confidence')"
+            )
+        )
+
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert queued() == [4]
+
+    # Hiding (4, Alice) says face 4 is not Alice, so face 5 is fair game.
+    h.conn.execute("UPDATE review_queue SET status = 'hidden'")
+    h.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert queued() == [4, 5]
+
+
 def _split_person_cluster(h, name_a, name_b):
     """5 identical faces in one cluster: 3 labeled person 10, 2 labeled person 20."""
     h.insert_person("personal", 10, name_a)
