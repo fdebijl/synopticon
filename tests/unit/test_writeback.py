@@ -674,6 +674,46 @@ def test_apply_reviewed_reassign_face_gone_skips(respx_mock, client, nas_conn):
     assert row["status"] == "approved"
 
 
+def test_apply_reviewed_reassign_refused_when_person_on_another_face(
+    respx_mock, client, nas_conn
+):
+    # The target person already holds a different face on the photo: moving
+    # this one would tag them twice. Refused without a write, marked failed.
+    _bootstrap(respx_mock)
+    other = {
+        "face_bounding_box": {
+            "top_left": {"x": 0.05, "y": 0.2},
+            "bottom_right": {"x": 0.25, "y": 0.4},
+        },
+        "face_id": 79941,
+        "name": "Hannah Lips",
+        "person_id": 7185,
+        "thumbnail": {"cache_key": "64599_1691070797"},
+    }
+    faces = {
+        "success": True,
+        "data": {"list": [*LIST_FACE_RESP_WRONG_PERSON["data"]["list"], other]},
+    }
+
+    def _dispatch(request):
+        method = _form(request).get("method")
+        if method == "list_face":
+            return httpx.Response(200, json=faces)
+        raise AssertionError(f"unexpected call: method={method!r} (separate must not fire)")
+
+    respx_mock.post(f"{NAS_BASE_URL}/webapi/entry.cgi").mock(side_effect=_dispatch)
+
+    writer = writeback.SynoWriter(client, nas_conn)
+    _insert_review_row(nas_conn, "reassign", REASSIGN_PAYLOAD)
+
+    stats = writeback.apply_reviewed(nas_conn, writer, kinds=["reassign"], apply_reassigns=True)
+    assert stats.considered == 1
+    assert stats.failed == 1
+    assert stats.applied == 0
+    row = nas_conn.execute("SELECT status FROM review_queue WHERE kind = 'reassign'").fetchone()
+    assert row["status"] == "failed"
+
+
 def test_apply_reviewed_reassign_separate_failure_marks_failed(respx_mock, client, nas_conn):
     _bootstrap(respx_mock)
 

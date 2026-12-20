@@ -259,6 +259,7 @@ def _crossref_core(
     *,
     syno_face_ids: dict[int, int] | None = None,
     known_persons: set[PersonKey] | None = None,
+    one_per_photo: bool = True,
 ) -> ClusterResult:
     cfg = settings.crossref
     labels = _relabel_contiguous(labels)
@@ -400,6 +401,8 @@ def _crossref_core(
                     continue
                 if y_pk[0] != x_pk[0] or meta["space"] != x_pk[0]:
                     continue  # cannot move a face across spaces
+                if (x_pk[0], x_pk[1], meta["photo_id"]) in person_photos:
+                    continue  # X already holds another face on this photo
                 conf = float((X[pos] @ x_mat.T).mean()) if x_mat.shape[0] else 0.0
                 if conf < cfg.assign_sim:
                     continue  # a weak "Synology is wrong" claim is noise
@@ -531,6 +534,8 @@ def _crossref_core(
     for fid, (pk, conf) in nearest_predicted.items():
         predicted_person[fid] = pk
         predicted_confidence[fid] = conf
+    if one_per_photo:
+        assigns, reassigns = _split_kinds(_one_per_photo([*assigns, *reassigns]))
 
     return ClusterResult(
         face_ids=face_ids,
@@ -542,6 +547,33 @@ def _crossref_core(
         predicted_person=predicted_person,
         reassigns=reassigns,
         predicted_confidence=predicted_confidence,
+    )
+
+
+def _one_per_photo(items: list[dict]) -> list[dict]:
+    """Keep the most confident proposal per (space, photo, target person).
+
+    Two faces in one photo cannot both be the same person, whichever path
+    proposed them. Ties go to the lower face id; survivors keep their order.
+    """
+    best: dict[tuple[str, int, PersonKey], dict] = {}
+    for item in items:
+        p = item["payload"]
+        key = (p["space"], p["photo_id"], item["person_key"])
+        held = best.get(key)
+        if held is None or (item["confidence"], -p["face_id"]) > (
+            held["confidence"], -held["payload"]["face_id"]
+        ):
+            best[key] = item
+    kept = {id(item) for item in best.values()}
+    return [item for item in items if id(item) in kept]
+
+
+def _split_kinds(items: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(assigns, reassigns)."""
+    return (
+        [a for a in items if a["kind"] != "reassign"],
+        [a for a in items if a["kind"] == "reassign"],
     )
 
 
@@ -632,7 +664,7 @@ def _nearest_person(
     total = sum(len(p) for p in probes.values())
     done = 0
     predicted: dict[int, tuple[PersonKey, float]] = {}
-    best_by_photo: dict[tuple[str, int, PersonKey], dict] = {}
+    found: list[dict] = []
     for space, positions in sorted(probes.items()):
         persons = sorted(tagged[space])
         pidx = {pk: j for j, pk in enumerate(persons)}
@@ -674,11 +706,6 @@ def _nearest_person(
                 meta = face_meta[fid]
                 if (pk[0], pk[1], meta["photo_id"]) in person_photos:
                     continue
-                # Two faces in one photo cannot both be the same person.
-                key = (space, meta["photo_id"], pk)
-                held = best_by_photo.get(key)
-                if held is not None and held["confidence"] >= best:
-                    continue
                 payload = {
                     "face_id": fid,
                     "photo_id": meta["photo_id"],
@@ -707,11 +734,11 @@ def _nearest_person(
                         from_person_name=None,
                         from_similarity=None if from_j is None else float(scores[row, from_j]),
                     )
-                best_by_photo[key] = item
+                found.append(item)
             done += len(chunk)
     emitter.progress("cluster.nearest", total, total)
 
-    found = sorted(best_by_photo.values(), key=lambda a: a["payload"]["face_id"])
+    found.sort(key=lambda a: a["payload"]["face_id"])
     assigns = [a for a in found if a["kind"] == "low_confidence"]
     reassigns = [a for a in found if a["kind"] == "reassign"]
     emitter.log(
@@ -825,13 +852,19 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
     ``hidden`` counts as seen — that is the whole difference between hiding a
     suggestion and rejecting it. A rejected row is deliberately re-proposed on
     the next run; a hidden one is a human saying "never again".
+
+    ``photo_person`` is the (space, photo, person) each open assign or reassign
+    puts a person on, so a second face on that photo is never proposed for the
+    same person. A hidden row is left out of it: hiding A -> X says A is not X,
+    which leaves B -> X on the same photo open.
     """
     assigns: set[tuple[int, int]] = set()
     merges: set[tuple] = set()
     new_persons: set[tuple] = set()
     reassigns: set[tuple[int, int]] = set()
+    photo_person: set[tuple[str, int, int]] = set()
     for row in conn.execute(
-        "SELECT kind, payload_json FROM review_queue "
+        "SELECT kind, status, payload_json FROM review_queue "
         "WHERE status IN ('pending','approved','applied','hidden')"
     ):
         try:
@@ -839,6 +872,19 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
         except (json.JSONDecodeError, TypeError):
             continue
         kind = row["kind"]
+        if (
+            kind in ("assign", "low_confidence", "reassign")
+            and row["status"] != "hidden"
+            and "photo_id" in payload
+            and "person_id" in payload
+        ):
+            photo_person.add(
+                (
+                    str(payload.get("space") or "personal"),
+                    int(payload["photo_id"]),
+                    int(payload["person_id"]),
+                )
+            )
         if kind in ("assign", "low_confidence"):
             if "face_id" in payload and "person_id" in payload:
                 assigns.add((int(payload["face_id"]), int(payload["person_id"])))
@@ -876,7 +922,13 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
         "merge": merges,
         "new_person": new_persons,
         "reassign": reassigns,
+        "photo_person": photo_person,
     }
+
+
+def _photo_person(item: dict) -> tuple[str, int, int]:
+    p = item["payload"]
+    return (p["space"], int(p["photo_id"]), int(item["person_key"][1]))
 
 
 def run_clustering(conn: Connection, settings: Settings) -> int:
@@ -907,6 +959,7 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
     result = _crossref_core(
         face_ids, X, labels, label_map, settings, face_meta, person_photos,
         syno_face_ids=syno_face_ids, known_persons=load_known_persons(conn),
+        one_per_photo=False,
     )
 
     emitter.phase("cluster.persist")
@@ -957,16 +1010,30 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
                 (run_id, cid, int(face_ids[pos])),
             )
 
-    # review_queue with cross-run dedup
-    for item in sorted(result.assigns, key=lambda x: x["payload"]["face_id"]):
+    # review_queue with cross-run dedup. The per-photo contest runs only on
+    # what survives these filters, or an already-seen winner would block the
+    # runner-up for good.
+    def queueable(item: dict) -> bool:
+        nonlocal hidden_skipped
+        kind = item["kind"]
         pk = item["person_key"]
-        fid = item["payload"]["face_id"]
-        if item["kind"] not in enabled or (fid, pk[1]) in existing["assign"]:
-            continue
-        if pk in hidden and _suppressed_for_hidden(item["kind"], hidden_mode):
+        seen = existing["reassign" if kind == "reassign" else "assign"]
+        if (
+            kind not in enabled
+            or (item["payload"]["face_id"], pk[1]) in seen
+            or _photo_person(item) in existing["photo_person"]
+        ):
+            return False
+        if pk in hidden and _suppressed_for_hidden(kind, hidden_mode):
             hidden_skipped += 1
-            continue
-        existing["assign"].add((fid, pk[1]))
+            return False
+        return True
+
+    assigns, reassigns = _split_kinds(
+        _one_per_photo([a for a in [*result.assigns, *result.reassigns] if queueable(a)])
+    )
+    for item in sorted(assigns, key=lambda x: x["payload"]["face_id"]):
+        pk = item["person_key"]
         payload = dict(item["payload"])
         payload["person_name"] = name_of(pk)
         conn.execute(
@@ -975,15 +1042,8 @@ def run_clustering(conn: Connection, settings: Settings) -> int:
             (run_id, item["kind"], json.dumps(payload), item["confidence"], ts),
         )
 
-    for item in sorted(result.reassigns, key=lambda x: x["payload"]["face_id"]):
+    for item in sorted(reassigns, key=lambda x: x["payload"]["face_id"]):
         pk = item["person_key"]
-        fid = item["payload"]["face_id"]
-        if "reassign" not in enabled or (fid, pk[1]) in existing["reassign"]:
-            continue
-        if pk in hidden and _suppressed_for_hidden("reassign", hidden_mode):
-            hidden_skipped += 1
-            continue
-        existing["reassign"].add((fid, pk[1]))
         payload = dict(item["payload"])
         payload["person_name"] = name_of(pk)
         payload["from_person_name"] = name_of(item["from_person_key"])

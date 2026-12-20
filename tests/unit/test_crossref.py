@@ -467,6 +467,46 @@ def test_retargeted_assign_does_not_resurrect_the_old_suggestion(
     assert identities == [(4, 200)]
 
 
+def test_open_suggestion_blocks_the_same_person_on_another_face_of_its_photo(
+    db_helpers, tmp_settings
+):
+    import json
+
+    h = db_helpers
+    h.insert_person("personal", 100, "Alice")
+    for i in range(4):
+        h.insert_photo("personal", i)
+        h.insert_face("personal", i, 100, 100, 200, 200)
+    for fid in range(1, 5):
+        h.insert_embedding(fid, "arcface", [1.0, 0.0, 0.0, 0.0])
+    for si, photo in enumerate([0, 1, 2]):
+        h.insert_syno_face("personal", si + 1, photo, 100, (0.1, 0.1, 0.3, 0.3))
+    h.commit()
+    crossref.run_clustering(h.conn, tmp_settings)  # pending (4, Alice) on photo 3
+
+    # A second untagged Alice-like face turns up on that same photo.
+    h.insert_face("personal", 3, 500, 500, 600, 600)
+    h.insert_embedding(5, "arcface", [1.0, 0.0, 0.0, 0.0])
+    h.commit()
+
+    def queued():
+        return sorted(
+            json.loads(r["payload_json"])["face_id"]
+            for r in h.conn.execute(
+                "SELECT payload_json FROM review_queue WHERE kind IN ('assign','low_confidence')"
+            )
+        )
+
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert queued() == [4]
+
+    # Hiding (4, Alice) says face 4 is not Alice, so face 5 is fair game.
+    h.conn.execute("UPDATE review_queue SET status = 'hidden'")
+    h.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert queued() == [4, 5]
+
+
 def _split_person_cluster(h, name_a, name_b):
     """5 identical faces in one cluster: 3 labeled person 10, 2 labeled person 20."""
     h.insert_person("personal", 10, name_a)
@@ -746,6 +786,57 @@ def test_one_proposal_per_person_per_photo():
 
     assert list(_nearest(result)) == [8]  # the closer of the two
     assert result.predicted_person[7] == result.predicted_person[8] == _A
+
+
+def test_mapped_cluster_proposes_one_face_per_photo():
+    settings = load_settings()
+    specs = [
+        (1, [1, 0, 0, 0]),
+        (2, [1, 0, 0, 0]),
+        (3, [1, 0, 0, 0]),
+        (4, [1, 0.3, 0, 0]),
+        (5, [1, 0.1, 0, 0]),  # closer to A than face 4
+    ]
+    label_map = {1: _A, 2: _A, 3: _A}
+    face_ids, X, labels, lm, meta = _core_inputs(specs, [0] * 5, label_map)
+    meta[5]["photo_id"] = meta[4]["photo_id"]
+    result = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
+
+    assert [a["payload"]["face_id"] for a in result.assigns] == [5]
+    assert result.predicted_person[4] == result.predicted_person[5] == _A
+
+
+def test_cluster_and_nearest_person_never_propose_one_person_twice_on_a_photo():
+    settings = load_settings()
+    extra = [(7, [1, 0.3, 0, 0]), (8, [1, 0.1, 0, 0])]
+    face_ids, X, labels, lm, meta = _stranded_inputs(extra, [0, 2])  # 7 mapped, 8 stranded
+    apart = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
+    by_face = {a["payload"]["face_id"]: a for a in apart.assigns}
+    assert "nearest_person" not in by_face[7]["payload"]
+    assert "nearest_person" in by_face[8]["payload"]
+
+    meta[8]["photo_id"] = meta[7]["photo_id"]
+    together = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
+
+    [kept] = together.assigns
+    winner = max((by_face[7], by_face[8]), key=lambda a: a["confidence"])
+    assert kept["payload"]["face_id"] == winner["payload"]["face_id"]
+
+
+def test_reassign_skipped_when_target_already_on_the_photo():
+    settings = load_settings()
+    # As test_reassign_detected_for_mislabeled_face, but Synology already has
+    # X on another face of face 5's photo: moving 5 would tag X twice.
+    specs = [(i, [1, 0, 0, 0]) for i in range(1, 6)]
+    label_map = {i: ("personal", 100) for i in range(1, 5)}
+    label_map[5] = ("personal", 200)
+    face_ids, X, labels, lm, meta = _core_inputs(specs, [0] * 5, label_map)
+    result = crossref._crossref_core(
+        face_ids, X, labels, lm, settings, meta,
+        person_photos={("personal", 100, meta[5]["photo_id"])},
+        syno_face_ids={5: 555},
+    )
+    assert result.reassigns == []
 
 
 def test_stranded_face_is_never_attributed_across_spaces():

@@ -10,6 +10,13 @@ Dependency bumps are left out unless they change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- Group faces no longer suggests the same person for two faces in one photo, and Apply refuses a
+  reassign that would tag someone a second time on a photo. Such an item is now marked failed
+  instead of being written. Photos where a person was already tagged twice need fixing by hand in
+  Synology Photos. (#209)
+
 ### Added
 
 - A Crossref setting, `hidden_persons`, for people you hid in Synology Photos. `confident_only`
