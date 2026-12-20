@@ -486,7 +486,9 @@ def apply_reviewed(
     idempotency check; a client-less writer (e.g. DryRunWriter) always
     proceeds straight to the write call. A reassign whose Synology face has
     vanished from the NAS since the last sync is skipped (logged as drift),
-    not written or marked applied. So is an assign or reassign on a photo sync
+    not written or marked applied. A reassign onto a person who already holds
+    another face of the photo is refused and marked failed, so one photo never
+    carries the same person twice. So is an assign or reassign on a photo sync
     has marked deleted: the row stays approved, in case the photo comes back.
     """
     kinds = list(kinds)
@@ -574,6 +576,7 @@ def apply_reviewed(
 
         applied_already = False
         reassign_face_gone = False
+        person_elsewhere = False
         if client is not None:
             try:
                 if kind in ASSIGN_KINDS:
@@ -590,6 +593,10 @@ def apply_reviewed(
                         reassign_face_gone = True
                     else:
                         applied_already = target.person_id == payload["person_id"]
+                        person_elsewhere = not applied_already and any(
+                            f.person_id == payload["person_id"] and f.face_id != target.face_id
+                            for f in faces
+                        )
                 elif kind in MERGE_KINDS:
                     # The merged-away side is chosen by _merge_order, not always
                     # person_b — probe that side for absence to detect re-applies.
@@ -607,6 +614,17 @@ def apply_reviewed(
                 row["item_id"], kind, payload.get("syno_face_id"), payload.get("photo_id"),
             )
             stats.skipped += 1
+            continue
+
+        if person_elsewhere:
+            # Moving this face would tag the person twice on one photo. Not a
+            # NAS error, so it does not count towards the circuit breaker.
+            log.warning(
+                "item=%s kind=%s person %s already on another face of photo %s -> refuse",
+                row["item_id"], kind, payload.get("person_id"), payload.get("photo_id"),
+            )
+            mark(row["item_id"], "failed")
+            stats.failed += 1
             continue
 
         if applied_already:
