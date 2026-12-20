@@ -857,6 +857,11 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
     puts a person on, so a second face on that photo is never proposed for the
     same person. A hidden row is left out of it: hiding A -> X says A is not X,
     which leaves B -> X on the same photo open.
+
+    A hidden face -> person pair lands in both ``assign`` and ``reassign``:
+    hiding says the face is not that person whatever Synology currently holds
+    for it, so a hidden reassign must not come back as an assign once Synology
+    untags the face, nor the other way round.
     """
     assigns: set[tuple[int, int]] = set()
     merges: set[tuple] = set()
@@ -917,6 +922,15 @@ def _existing_identities(conn: Connection) -> dict[str, set]:
             # wrong person between runs.
             if "face_id" in payload and "person_id" in payload:
                 reassigns.add((int(payload["face_id"]), int(payload["person_id"])))
+        if (
+            row["status"] == "hidden"
+            and kind in ("assign", "low_confidence", "reassign")
+            and "face_id" in payload
+            and "person_id" in payload
+        ):
+            pair = (int(payload["face_id"]), int(payload["person_id"]))
+            assigns.add(pair)
+            reassigns.add(pair)
     return {
         "assign": assigns,
         "merge": merges,

@@ -396,6 +396,88 @@ def test_hidden_new_person_is_not_reproposed(db_helpers, tmp_settings):
     )
 
 
+def _alice_with_one_untagged_face(h):
+    h.insert_person("personal", 100, "Alice")
+    for i in range(4):
+        h.insert_photo("personal", i)
+        h.insert_face("personal", i, 100, 100, 200, 200)
+    for fid in range(1, 5):
+        h.insert_embedding(fid, "arcface", [1.0, 0.0, 0.0, 0.0])
+    for si, photo in enumerate([0, 1, 2]):
+        h.insert_syno_face("personal", si + 1, photo, 100, (0.1, 0.1, 0.3, 0.3))
+    h.commit()
+
+
+def _count(h, where):
+    return h.conn.execute(
+        f"SELECT COUNT(*) AS c FROM review_queue WHERE {where}"
+    ).fetchone()["c"]
+
+
+def test_hidden_assign_is_not_reproposed(db_helpers, tmp_settings):
+    h = db_helpers
+    _alice_with_one_untagged_face(h)
+    kinds = "kind IN ('assign','low_confidence')"
+
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, kinds) == 1
+
+    h.conn.execute(f"UPDATE review_queue SET status = 'hidden' WHERE {kinds}")
+    h.conn.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, kinds) == 1
+
+    h.conn.execute(f"UPDATE review_queue SET status = 'rejected' WHERE {kinds}")
+    h.conn.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, kinds) == 2
+
+
+def test_hidden_merge_is_not_reproposed(db_helpers, tmp_settings):
+    h = db_helpers
+    _split_person_cluster(h, "Alice", "Bob")
+    merges = "kind LIKE 'merge%'"
+
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, merges) == 1
+
+    h.conn.execute(f"UPDATE review_queue SET status = 'hidden' WHERE {merges}")
+    h.conn.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, merges) == 1
+
+    h.conn.execute(f"UPDATE review_queue SET status = 'rejected' WHERE {merges}")
+    h.conn.commit()
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _count(h, merges) == 2
+
+
+def test_hidden_pair_blocks_both_assign_and_reassign(db_helpers):
+    """Hiding says "this face is not P" whatever Synology holds for the face, so
+    the pair must not come back as the other kind either. An open row stays
+    within its own kind."""
+    h = db_helpers
+    rows = [
+        ("reassign", "hidden", {"face_id": 1, "person_id": 10}),
+        ("low_confidence", "hidden", {"face_id": 2, "person_id": 20}),
+        ("assign", "pending", {"face_id": 3, "person_id": 30}),
+        ("reassign", "pending", {"face_id": 4, "person_id": 40}),
+    ]
+    for kind, status, payload in rows:
+        h.conn.execute(
+            "INSERT INTO review_queue (kind, status, payload_json, created_at) "
+            "VALUES (?,?,?,?)",
+            (kind, status, json.dumps(payload), "2026-01-01T00:00:00"),
+        )
+    h.conn.commit()
+
+    seen = crossref._existing_identities(h.conn)
+    assert {(1, 10), (2, 20)} <= seen["assign"]
+    assert {(1, 10), (2, 20)} <= seen["reassign"]
+    assert (3, 30) in seen["assign"] and (3, 30) not in seen["reassign"]
+    assert (4, 40) in seen["reassign"] and (4, 40) not in seen["assign"]
+
+
 def test_new_person_needs_photos_not_just_faces(db_helpers, tmp_settings):
     """Enough faces, too few photos: a burst of one moment is not a person."""
     h = db_helpers
