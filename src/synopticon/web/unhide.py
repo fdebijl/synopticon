@@ -29,8 +29,8 @@ def register_unhide_route(app, settings, conn, session, invalidate):
             with session.use() as client:
                 c = conn()
                 try:
-                    writer = SynoWriter(client, c, body.space, action_prefix="unhide")
-                    result = writer.set_show(body.person_id, True)
+                    writer = SynoWriter(client, c, action_prefix="unhide")
+                    result = writer.set_show(body.space, body.person_id, True)
                     if not result.success:
                         return JSONResponse(
                             {"error": "NAS rejected the write", "code": result.error_code},
