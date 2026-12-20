@@ -35,6 +35,7 @@ This file carries the **rules**. `docs/adr/` carries the **decisions behind them
 | `23_mcp-server.md` | `web/mcp/`, `web/auth/mcp_tokens.py`, the `[mcp]` config section, the `/mcp` branch in `_AuthMiddleware`, adding an agent tool or scope |
 | `24_cluster-cohesion-floor.md` | cluster mapping's cohesion check, `ClusterInfo.cohesion`, `clusters.cohesion`, `[crossref] min_cohesion` |
 | `25_hidden-person-suggestions.md` | `[crossref] hidden_persons`, the persist-time hidden-person filter in `run_clustering`, the review page's hidden-target toggle |
+| `26_one-person-per-photo.md` | `crossref._one_per_photo`, the cluster-path reassign, `run_clustering`'s persist filter, `apply_reviewed`'s reassign pre-check |
 
 Also read: `docs/GLOSSARY.md` before naming a new domain concept (it explains the ML vocabulary for engineers new to face recognition); `docs/agents/issue-tracker.md` before filing or picking up an issue or spec; `docs/agents/triage-labels.md` before setting a `Status:`; `docs/agents/domain.md` before writing a `CONTEXT.md` or a new ADR.
 
@@ -70,6 +71,8 @@ syno/ + sync/  ->  pipeline/   ->  cluster/      ->  review/       ->  syno/writ
 **Crossref never targets a person Synology doesn't list.** Synology keeps thousands of unlisted one- and two-face persons whose faces still tag ours: they vote in merges (the bulk route out of them) but never in cluster mapping, and are never an assign or reassign target. A face Synology already holds is moved with a `reassign` (`separate`), never re-added with an assign (`add_face`). (ADR 19, ADR 20)
 
 **A cluster maps to a person only if it is plausibly one person.** Agreement among its tagged faces (`majority`, `min_labeled`) is not enough: it must also clear `[crossref] min_cohesion`, or a catch-all cluster of junk detections gets named after the handful of tagged faces inside it and proposes thousands of faces for them. The measured value is stored as `clusters.cohesion` (migration `0015_cluster_cohesion.sql`). Never fix a bad mapping by excluding the person. (ADR 24)
+
+**A person is proposed, and written, at most once per photo.** Two faces in one photo cannot both be one person: `_one_per_photo` keeps the most confident proposal per `(space, photo, person)` across assigns and reassigns, `run_clustering` runs that contest only *after* its already-queued/hidden/disabled filter and skips a photo-person an open row already claims, and `apply` refuses (marks `failed`) a reassign whose target already holds another face of the photo. (ADR 26)
 
 **Leaf modules stay dependency-free** so anything may import them: `cpu.py`, `progress.py`, `cron.py`, `links.py`, `pipeline/version.py`. Deep links are built in exactly one place — `links.py`. (ADR 01)
 
