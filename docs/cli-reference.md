@@ -236,7 +236,7 @@ Clear locally-computed data (faces, embeddings, face groups, and the review queu
 Typical use after changing `[detection]` scores: `synopticon reset` then `synopticon extract && synopticon cluster`.
 
 ### `clear-queue`
-Delete only the pending review-queue items so the next `cluster` run re-generates them from scratch. Pending rows regenerate cleanly — crossref re-inserts them, picking up any person names synced since the last run (handy when a face was suggested for a person who was still unnamed on the NAS when the faces were grouped). Approved, applied and rejected rows are the ledger crossref uses to avoid re-surfacing work you've already handled, so this command refuses to touch them; use `reset` if you truly want to rebuild everything. Never touches the NAS.
+Delete only the pending review-queue items so the next `cluster` run re-generates them from scratch. Pending rows regenerate cleanly — crossref re-inserts them, picking up any person names synced since the last run (handy when a face was suggested for a person who was still unnamed on the NAS when the faces were grouped). Approved, applied, hidden and rejected rows are left alone; use `reset` if you truly want to rebuild everything. Approved, applied and hidden rows keep crossref from suggesting the same thing again. Rejected rows do not: the next `cluster` run suggests them again, so use **Hide** in the review UI to dismiss a suggestion for good. Never touches the NAS.
 
 | Option | Default | Description |
 |---|---|---|

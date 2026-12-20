@@ -106,7 +106,8 @@ function startJob(
 async function clearQueue(): Promise<void> {
   const ok = await confirm({
     title: 'Clear review queue',
-    message: 'Remove all pending review items? Approved and applied decisions are kept.',
+    message:
+      'Remove all pending review items? Approved, applied and hidden decisions are kept. Rejected suggestions are kept too, but Group faces suggests them again; use Hide in Review to dismiss one for good.',
     okLabel: 'Clear queue',
   })
   if (ok) startJob('clear-queue', {}, { confirm: true })
@@ -206,7 +207,11 @@ onMounted(loadCounts)
     <div class="maint-grid" style="margin-top: var(--sp-4)">
       <section class="card maint-card">
         <h3>Clear review queue</h3>
-        <p class="muted">Remove pending review items. Approved/applied decisions are unaffected.</p>
+        <p class="muted">
+          Remove pending review items. Approved, applied and hidden decisions are kept. Rejected
+          suggestions are kept too, but Group faces suggests them again; use Hide in Review to
+          dismiss one for good.
+        </p>
         <p>
           Pending items:
           <span class="maint-count"

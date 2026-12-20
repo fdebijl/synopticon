@@ -103,3 +103,16 @@ name to search an unnamed person by, and naming those is what QuickMerger is for
   the dashboard counts it as reviewed work.
 - `clear-queue` deletes only `pending` rows, so hidden decisions survive it — consistent with the
   rest of the queue's decided states.
+
+## Amendment: Hide on every kind (#207)
+
+Hide was first offered only on `new_person` cards, which left "this is not that person, stop
+asking" unreachable for every other kind: a wrong `assign`, `low_confidence`, `reassign` or merge
+could only be rejected, and so came back on every run. The status itself was never kind-specific
+(`decide_item` and `_existing_identities` handled any kind), so the card, the `h` key and the
+shortcut legend now offer Hide for all of them, and the legend spells out Reject versus Hide.
+
+A hidden face→person pair is registered under both `assign` and `reassign` in
+`_existing_identities`. Hiding says the face is not that person, whatever Synology holds for it
+today. Without this, a hidden reassign would come back as an assign once Synology untagged the face.
+Open (`pending`/`approved`/`applied`) rows still count only for their own kind.
