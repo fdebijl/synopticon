@@ -30,6 +30,7 @@ Space = Literal["personal", "shared"]
 ProposalKind = Literal[
     "assign", "low_confidence", "reassign", "merge", "merge_named", "new_person"
 ]
+HiddenPersonsMode = Literal["suggest", "confident_only", "skip"]
 
 
 class NasConfig(BaseModel):
@@ -931,6 +932,28 @@ class CrossrefConfig(BaseModel):
                 "predicted_person and the other kinds are unaffected. A suppressed "
                 "suggestion is not recorded anywhere, so re-enabling its kind proposes it "
                 "on the next Group faces run."
+            )
+        },
+    )
+    hidden_persons: HiddenPersonsMode = Field(
+        default="suggest",
+        title="Hidden People",
+        description=(
+            "What grouping faces suggests for people you have hidden in Synology Photos, "
+            "such as strangers and background faces.\n\n"
+            "suggest: treat them like everyone else. confident_only: still suggest confident "
+            "tags and moves to them, but no low-confidence ones. skip: never suggest a face "
+            "for a hidden person. Merges are not affected, and suggestions already in the "
+            "queue stay there."
+        ),
+        json_schema_extra={
+            "details": (
+                "Hidden means persons.show = 0 as of the last sync. Filters assign, "
+                "low_confidence and reassign items whose target is hidden, at persistence "
+                "only: hidden persons still vote, are still mapped and are still nearest-"
+                "person candidates, so no face is handed to a runner-up instead. A reassign "
+                "out of a hidden person is never filtered. A suppressed suggestion is not "
+                "recorded, so switching back proposes it on the next Group faces run."
             )
         },
     )

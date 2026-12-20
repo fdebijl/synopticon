@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -517,6 +519,98 @@ def test_disabled_proposal_kinds_are_not_queued(db_helpers, tmp_settings):
     crossref.run_clustering(h.conn, tmp_settings)
     rows = h.conn.execute("SELECT kind FROM review_queue").fetchall()
     assert [r["kind"] for r in rows] == ["merge_named"]
+
+
+def _hidden_target_cluster(h):
+    """One cluster mapped to hidden person 100: four faces tagged 100, one tagged
+    (visible) Bob 200 and one untagged, all identical."""
+    h.insert_person("personal", 100, None, show=0)
+    h.insert_person("personal", 200, "Bob", show=1)
+    for i in range(6):
+        h.insert_photo("personal", i)
+        h.insert_face("personal", i, 100, 100, 200, 200)  # -> [0.1,0.1,0.3,0.3]
+    for fid in range(1, 7):
+        h.insert_embedding(fid, "arcface", [1.0, 0.0, 0.0, 0.0])
+    for photo in range(4):
+        h.insert_syno_face("personal", photo + 1, photo, 100, (0.1, 0.1, 0.3, 0.3))
+    h.insert_syno_face("personal", 5, 4, 200, (0.1, 0.1, 0.3, 0.3))
+    h.commit()
+
+
+def _queued(h):
+    return sorted(
+        (r["kind"], json.loads(r["payload_json"])["person_id"])
+        for r in h.conn.execute("SELECT kind, payload_json FROM review_queue")
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("suggest", [("assign", 100), ("reassign", 100)]),
+        ("confident_only", [("assign", 100), ("reassign", 100)]),
+        ("skip", []),
+    ],
+)
+def test_hidden_persons_mode_filters_confident_suggestions(
+    db_helpers, tmp_settings, mode, expected
+):
+    h = db_helpers
+    _hidden_target_cluster(h)
+    tmp_settings.crossref.hidden_persons = mode
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _queued(h) == expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("suggest", [("low_confidence", 100), ("reassign", 100)]),
+        ("confident_only", [("reassign", 100)]),
+        ("skip", []),
+    ],
+)
+def test_hidden_persons_mode_filters_low_confidence(
+    db_helpers, tmp_settings, mode, expected
+):
+    h = db_helpers
+    _hidden_target_cluster(h)
+    # Above any reachable similarity, so the untagged face lands in low_confidence.
+    tmp_settings.crossref.assign_sim = 2.0
+    tmp_settings.crossref.hidden_persons = mode
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _queued(h) == expected
+
+
+def test_suggestions_skipped_for_a_hidden_person_are_not_recorded(
+    db_helpers, tmp_settings
+):
+    h = db_helpers
+    _hidden_target_cluster(h)
+    tmp_settings.crossref.hidden_persons = "skip"
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _queued(h) == []
+
+    tmp_settings.crossref.hidden_persons = "suggest"
+    crossref.run_clustering(h.conn, tmp_settings)
+    assert _queued(h) == [("assign", 100), ("reassign", 100)]
+
+
+def test_skip_keeps_merges_and_moves_out_of_a_hidden_person(db_helpers, tmp_settings):
+    h = db_helpers
+    _split_person_cluster(h, "Alice", None)
+    h.conn.execute("UPDATE persons SET show = 0 WHERE id = 20")
+    h.commit()
+    tmp_settings.crossref.hidden_persons = "skip"
+    crossref.run_clustering(h.conn, tmp_settings)
+
+    rows = h.conn.execute("SELECT kind, payload_json FROM review_queue").fetchall()
+    kinds = sorted(r["kind"] for r in rows)
+    assert kinds == ["merge", "reassign", "reassign"]
+    for r in rows:
+        if r["kind"] == "reassign":
+            p = json.loads(r["payload_json"])
+            assert (p["from_person_id"], p["person_id"]) == (20, 10)
 
 
 def test_migration_0005_reclassifies_pending_named_merges(tmp_path):
