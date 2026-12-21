@@ -303,6 +303,7 @@ def load_review_items(
     limit: int = 100,
     offset: int = 0,
     *,
+    after: int = 0,
     crops: dict[int, str | None] | None = None,
     hidden: set[tuple[str, int]] | None = None,
     person_face_map: dict[tuple[str, int], list[int]] | None = None,
@@ -315,6 +316,9 @@ def load_review_items(
     :func:`person_faces`, :func:`voided_items`); when omitted they are built from
     the DB on each call. Callers that keep a per-session cache pass their cached
     copies in. Voided rows are left out.
+
+    ``after`` pages by item id: only rows past it are returned. Unlike ``offset``
+    it skips nothing when earlier rows leave the filter between two pages.
     """
     web_base = syno_web_base(settings)
     if crops is None:
@@ -327,6 +331,9 @@ def load_review_items(
         voided = voided_items(conn)
 
     where, args = _where(kind, status, voided)
+    if after:
+        where += (" AND " if where else "WHERE ") + "item_id > ?"
+        args.append(int(after))
     rows = conn.execute(
         f"SELECT item_id, kind, payload_json, confidence, status "
         f"FROM review_queue {where} ORDER BY item_id LIMIT ? OFFSET ?",

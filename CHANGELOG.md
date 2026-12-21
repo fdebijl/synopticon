@@ -12,6 +12,9 @@ Dependency bumps are left out unless they change behaviour.
 
 ### Fixed
 
+- The "Hide …" toggles on the review page now load the whole queue, so the page no longer looks empty
+  while matching items sit further down. Scrolling after deciding items also no longer skips some of
+  the queue.
 - Group faces no longer suggests the same person for two faces in one photo, and Apply refuses a
   reassign that would tag someone a second time on a photo. Such an item is now marked failed
   instead of being written. Photos where a person was already tagged twice need fixing by hand in

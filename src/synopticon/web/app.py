@@ -1806,10 +1806,15 @@ def create_app(
     # -- API: review -------------------------------------------------------- #
     @app.get("/api/review/items")
     def api_review_items(
-        kind: str = "", status: str = "pending", limit: int = 100, offset: int = 0
+        kind: str = "",
+        status: str = "pending",
+        limit: int = 100,
+        offset: int = 0,
+        after: int = 0,
     ):
         limit = max(1, min(int(limit), 500))
         offset = max(0, int(offset))
+        after = max(0, int(after))
         c = conn()
         try:
             # Without the shared cache these three lookups are rebuilt from the
@@ -1824,6 +1829,7 @@ def create_app(
                 status=status,
                 limit=limit,
                 offset=offset,
+                after=after,
                 crops=lk.crops,
                 hidden=lk.hidden,
                 person_face_map=lk.person_face_map,

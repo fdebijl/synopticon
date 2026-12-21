@@ -293,6 +293,9 @@ def test_review_items_pagination_and_total(app, db):
         assert [it["item_id"] for it in data["items"]] == ids[:2]
         r2 = c.get("/api/review/items?kind=assign&limit=2&offset=2")
         assert [it["item_id"] for it in r2.json()["items"]] == ids[2:4]
+        r3 = c.get(f"/api/review/items?kind=assign&limit=2&after={ids[2]}")
+        assert [it["item_id"] for it in r3.json()["items"]] == ids[3:]
+        assert r3.json()["total"] == 5
 
 
 def test_review_decide_and_counts(app, db):
