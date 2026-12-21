@@ -516,13 +516,14 @@ def reset(
 def clear_queue(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
 ):
-    """Delete only the PENDING review-queue items so `cluster` can re-generate them.
+    """Delete only the PENDING review-queue items so Group faces can re-generate them.
 
-    Pending rows regenerate cleanly on the next `cluster` run (crossref re-inserts
-    them fresh, picking up any person names synced since the last run). Approved,
-    applied and rejected rows are left untouched: they are the ledger crossref uses
-    to avoid re-surfacing work you have already handled, so this command refuses to
-    touch them. Never contacts the NAS.
+    Pending rows regenerate cleanly on the next Group faces run (`cluster`), which
+    re-inserts them fresh and picks up any person names synced since the last run.
+    Approved, applied, hidden and rejected rows are left untouched. Approved,
+    applied and hidden rows keep a suggestion from coming back; rejected ones are
+    suggested again on the next run. To dismiss a suggestion for good, Hide it in
+    the review UI. Never contacts the NAS.
     """
     settings = _settings()
     conn = _conn(settings)

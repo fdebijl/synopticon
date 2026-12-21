@@ -44,6 +44,14 @@ const displayStatus = computed(() =>
 
 const p = computed(() => props.item.payload)
 
+const hideTitle = computed(() => {
+  const kind = props.item.kind
+  if (kind === 'new_person') return 'Never suggest this group again'
+  if (kind === 'merge' || kind === 'merge_named')
+    return 'Different people: never suggest this merge again'
+  return 'Not this person: never suggest it again'
+})
+
 function personName(person?: ReviewPerson | null): string {
   if (!person) return ''
   return String(person.name || person.person_id || '')
@@ -287,28 +295,28 @@ function onActivate(e: Event): void {
       <button
         class="btn btn-sm btn-ghost"
         type="button"
+        title="Not now: Group faces may suggest this again on its next run"
         @click="emit('decide', 'reject')"
       >
         &cross; <kbd>n</kbd>
       </button>
-      <template v-if="item.kind === 'new_person'">
-        <button
-          class="btn btn-sm btn-ghost"
-          type="button"
-          title="Never suggest this group again"
-          @click="emit('decide', 'hide')"
-        >
-          Hide <kbd>h</kbd>
-        </button>
-        <button
-          class="btn btn-sm btn-ghost"
-          type="button"
-          title="These faces belong to a person who already exists"
-          @click="emit('retarget', 'merge')"
-        >
-          Merge into&hellip; <kbd>m</kbd>
-        </button>
-      </template>
+      <button
+        class="btn btn-sm btn-ghost"
+        type="button"
+        :title="hideTitle"
+        @click="emit('decide', 'hide')"
+      >
+        Hide <kbd>h</kbd>
+      </button>
+      <button
+        v-if="item.kind === 'new_person'"
+        class="btn btn-sm btn-ghost"
+        type="button"
+        title="These faces belong to a person who already exists"
+        @click="emit('retarget', 'merge')"
+      >
+        Merge into&hellip; <kbd>m</kbd>
+      </button>
       <button
         v-else-if="item.kind === 'assign' || item.kind === 'low_confidence'"
         class="btn btn-sm btn-ghost"
@@ -409,8 +417,8 @@ function onActivate(e: Event): void {
   gap: var(--sp-2);
   margin-top: var(--sp-2);
 }
-/* new_person carries four actions, which do not fit one row of a 240px card:
-   let a whole button drop to the next row rather than squeeze its label. */
+/* Four actions do not fit one row of a 240px card: let a whole button drop to
+   the next row rather than squeeze its label. */
 .card-actions .btn {
   white-space: nowrap;
 }

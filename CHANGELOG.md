@@ -16,8 +16,15 @@ Dependency bumps are left out unless they change behaviour.
   reassign that would tag someone a second time on a photo. Such an item is now marked failed
   instead of being written. Photos where a person was already tagged twice need fixing by hand in
   Synology Photos. (#209)
+- The help for `clear-queue` and the Maintenance page no longer say that rejected suggestions stay
+  away. They come back on the next Group faces run. Hide is the way to dismiss one for good. (#207)
 
 ### Added
+
+- Every review card now has Hide (`h`), not just suggested new people. A hidden suggestion is never
+  made again, where a rejected one can come back on the next Group faces run. The keyboard shortcut
+  list explains the difference. Hiding a suggested tag also stops the same face being suggested for
+  that person as a reassign, and the other way round. (#207)
 
 - A Crossref setting, `hidden_persons`, for people you hid in Synology Photos. `confident_only`
   stops low-confidence suggestions for them and `skip` stops all suggestions that tag or move a face

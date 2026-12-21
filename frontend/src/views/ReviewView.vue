@@ -434,9 +434,9 @@ useKeyboard((e) => {
   const idx = currentNavIndex()
   if (e.key === 'y' && cur) void decide(cur, 'approve', true)
   else if (e.key === 'n' && cur) void decide(cur, 'reject', true)
-  // Kind-specific corrections: hide/merge a suggested new person, reassign a
-  // face the pipeline aimed at the wrong person. No-ops on other kinds.
-  else if (e.key === 'h' && cur?.kind === 'new_person') void decide(cur, 'hide', true)
+  else if (e.key === 'h' && cur) void decide(cur, 'hide', true)
+  // Kind-specific corrections: merge a suggested new person, reassign a face
+  // the pipeline aimed at the wrong person. No-ops on other kinds.
   else if (e.key === 'm' && cur?.kind === 'new_person') openPicker(cur, 'merge')
   else if (e.key === 'r' && (cur?.kind === 'assign' || cur?.kind === 'low_confidence'))
     openPicker(cur, 'reassign')
@@ -614,13 +614,14 @@ onMounted(async () => {
   >
     <h3>Keyboard shortcuts</h3>
     <ul>
-      <li><kbd>y</kbd> approve · <kbd>n</kbd> reject · <kbd>s</kbd> skip</li>
+      <li><kbd>y</kbd> approve · <kbd>s</kbd> skip</li>
+      <li><kbd>n</kbd> reject: Group faces may suggest it again on its next run</li>
+      <li><kbd>h</kbd> hide: never suggest it again</li>
       <li><kbd>j</kbd> next card · <kbd>k</kbd> previous card</li>
       <li><kbd>&larr;</kbd> previous · <kbd>&rarr;</kbd> next (focus view)</li>
       <li><kbd>u</kbd> undo last decision (this session)</li>
       <li>
-        New people: <kbd>h</kbd> hide for good · <kbd>m</kbd> merge into an
-        existing person
+        New people: <kbd>m</kbd> merge into an existing person
       </li>
       <li>
         Suggested tags: <kbd>r</kbd> reassign to a different person (not undoable)
