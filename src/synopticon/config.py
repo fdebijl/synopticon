@@ -311,6 +311,28 @@ class InferenceConfig(BaseModel):
 
 
 class DetectionConfig(BaseModel):
+    validate_annotations: bool = Field(
+        default=False,
+        title="Validate Existing Face Annotations",
+        description=(
+            "Check the faces Synology tagged before using them to identify people in other "
+            "photos. Turn this on if Synology often tags objects or pets as people.\n\n"
+            "Run Detect faces after enabling this, then Group faces. Until the checks finish, "
+            "you may see few or no suggestions. Even afterwards, fewer suggestions are expected "
+            "because only confirmed matches can supply a name."
+        ),
+        json_schema_extra={
+            "details": (
+                "Detect faces checks synced boxes against the original image and retries doubtful "
+                "matches on tight and padded crops. Group faces keeps uncertain and unscanned "
+                "detections but ignores their labels and photo-only tags. Only usable matches "
+                "with an original embedding vote or serve as identity references. High-confidence "
+                "non-faces are excluded from grouping. Inspect the local results with "
+                "synopticon annotation-assessments."
+            )
+        },
+    )
+
     scales: list[float] = Field(
         default_factory=lambda: [1.0, 2.0],
         title="SCRFD Scales",

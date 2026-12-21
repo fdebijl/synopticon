@@ -32,6 +32,7 @@ This file carries the **rules**. `docs/adr/` carries the **decisions behind them
 | `20_unlisted-persons-and-wrong-tags.md` | cluster mapping's vote, `ClusterInfo.listed_total`, the nearest-person reassign branch, splitting large clusters |
 | `21_lifetime-run-ledger.md` | `command_runs`, `runlog.py`, `cli.py::_main`, a command's `emitter.result(stats=…)` shape, the Stats page (`web/stats_page.py`) |
 | `22_unreadable-photo-ledger.md` | `extract_skips`, `runner.UNREADABLE_REASONS`, `_fetch_work`, `extract --retry-skipped` |
+| `27_annotation-validation.md` | `annotation_assessments`, `annotation-assessments`, detection retries and trusted label matching |
 | `23_mcp-server.md` | `web/mcp/`, `web/auth/mcp_tokens.py`, the `[mcp]` config section, the `/mcp` branch in `_AuthMiddleware`, adding an agent tool or scope |
 | `24_cluster-cohesion-floor.md` | cluster mapping's cohesion check, `ClusterInfo.cohesion`, `clusters.cohesion`, `[crossref] min_cohesion` |
 | `25_hidden-person-suggestions.md` | `[crossref] hidden_persons`, the persist-time hidden-person filter in `run_clustering`, the review page's hidden-target toggle |
@@ -108,6 +109,7 @@ SQLite (`data/synopticon.db`) is the default and needs no configuration; Postgre
 - **A crop is two artifacts: the images and the `faces` row pointing at them.** Only the row is read downstream — the review UI maps `crop_path` to a URL and never stats the disk — so a skip check that asks only the filesystem leaves crop-less faces unrepairable. `regen_crops` treats a NULL column as work and repairs it with a bare UPDATE, no fetch. (ADR 15)
 - **A skipped photo must say why**: classify through `runner.skip_reason(exc, filename)` so the reason is plain language and lands in the run-level tally.
 - **Only a failure the file itself causes is remembered.** A reason in `runner.UNREADABLE_REASONS` writes an `extract_skips` row (migration `0013_extract_skips.sql`) that keeps the photo out of later runs until its `cache_key` or `pipeline_version` changes, or `extract --retry-skipped`. Never add a reason a retry could fix — the NAS, the disk, memory, a missing plugin, an unexpected error — or the photo is lost to detection silently. (ADR 22)
+- With `[detection] validate_annotations`, commit detection before checking boxes. Keep uncertain and unscanned matches in groups without using their labels. Inspect local verdicts with `synopticon annotation-assessments` (ADR 27).
 - Pin model weights by sha256 to versioned release URLs, never `releases/latest`. Weights are never committed. (ADR 03)
 
 ### Content hashes and dedupe

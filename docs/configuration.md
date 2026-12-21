@@ -39,6 +39,20 @@ The password is best passed env-only: `SYNOPTICON_DATABASE__PASSWORD=...`. Manag
 
 The schema, every migration and all the queries are shared between backends and authored once; only column types and placeholder syntax are translated. PostgreSQL 13 or newer.
 
+## Validate existing face boxes
+
+If Synology often tags objects or pets as people, set `validate_annotations = true` in the existing `[detection]` section.
+The default is `false`.
+Sync face details, then run **Detect faces** before **Group faces**.
+The first check may fetch original photos that have left the cache.
+Grouping immediately after enabling the setting can produce few or no suggestions while boxes await checks.
+
+Only a confirmed box with a matching face embedding can supply a name for other faces.
+Photo-only tags and inconclusive matches no longer supply names, so you may see fewer suggestions even after the checks finish.
+Uncertain and unscanned detections still participate in groups.
+Only high-confidence non-faces are excluded from grouping.
+You can [inspect the results](cli-reference.md#annotation-assessments) without changing anything in Synology Photos.
+
 ## GPU acceleration
 
 Face detection (detect + embed) is the long pass and runs on CPU by default. It will use an NVIDIA GPU via CUDA when two things are true: a CUDA-capable `onnxruntime-gpu` is installed, and `inference.device` is `auto` (the default) or `cuda`. Run `synopticon hwinfo` to see what's detected — it flags the common case of a GPU being present while only the CPU-only `onnxruntime` is installed.

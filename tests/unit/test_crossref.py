@@ -1071,3 +1071,16 @@ def test_person_with_too_few_tags_is_not_a_target():
     result = crossref._crossref_core(face_ids, X, labels, lm, settings, meta, set())
 
     assert 9 not in _nearest(result)
+
+
+@pytest.mark.parametrize("grouped", [True, False])
+def test_withheld_annotation_cannot_be_proposed_as_a_new_assignment(grouped):
+    settings = load_settings(detection={"validate_annotations": True})
+    specs = [(i, [1, 0]) for i in range(1, 6)]
+    trusted = {i: ("personal", 10) for i in range(1, 4)}
+    ids, X, labels, lm, meta = _core_inputs(specs, [0, 0, 0, 0, 0] if grouped else list(range(5)), trusted)
+    result = crossref._crossref_core(
+        ids, X, labels, lm, settings, meta, set(), syno_face_ids={4: 104},
+    )
+    assert [item["payload"]["face_id"] for item in result.assigns] == [5]
+    assert not result.reassigns

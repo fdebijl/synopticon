@@ -61,6 +61,29 @@ Scan synced photos, record every face found, and compute ensemble embeddings (re
 | `--space TEXT` | all configured | Limit to one space. |
 | `--retry-skipped` | off | Also retry photos an earlier run could not read. Normally a photo whose file isn't a decodable image (a camera RAW, for instance) is left out until its file or the pipeline changes, so it isn't downloaded and rejected on every run. A NAS or disk failure is always retried. |
 
+With [annotation validation](configuration.md#validate-existing-face-boxes) enabled, `extract` also checks synced face boxes.
+It reuses the original image and can retry a failed check without repeating successful face detection.
+
+### `annotation-assessments`
+
+Print one JSON object per synced face box, including its space, photo ID, Synology face ID, current person ID, verdict and reason.
+Use `--space personal` or `--space shared` to limit the output.
+This command reads the local database and performs no detection.
+
+```bash
+synopticon sync
+synopticon extract
+synopticon annotation-assessments --space personal
+synopticon cluster
+```
+
+| Verdict | Meaning |
+|---|---|
+| `usable` | Face evidence supports the box. A null `face_id` means there is no corresponding embedded detection to use as an identity reference. |
+| `uncertain` | The check was inconclusive or the original was unreadable. After fixing an unreadable file, use `extract --retry-skipped`. |
+| `unscanned` | No current check is available. Run `extract` with validation enabled. |
+| `high_confidence_non_face` | A nearly uniform box contrasts with its surroundings and lacks supporting detections. Group faces excludes a matching detection. |
+
 ### `cluster` (*Group faces*)
 Group all detected faces by person and cross-reference them against Synology persons. Writes a new grouping run. No options.
 

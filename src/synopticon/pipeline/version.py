@@ -27,7 +27,7 @@ def pipeline_version(settings: Settings, models_dir: Path | str) -> str:
     """
     manifest = manifest_bytes(models_dir)
     det = json.dumps(
-        settings.detection.model_dump(), sort_keys=True, separators=(",", ":")
+        settings.detection.model_dump(exclude={"validate_annotations"}), sort_keys=True, separators=(",", ":")
     )
     digest = hashlib.sha256(manifest + det.encode("utf-8")).hexdigest()
     return digest[:12]
