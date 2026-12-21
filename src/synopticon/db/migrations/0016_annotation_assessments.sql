@@ -3,8 +3,6 @@ CREATE TABLE annotation_assessments (
     space TEXT NOT NULL,
     syno_face_id BIGINT NOT NULL,
     photo_id BIGINT NOT NULL,
-    person_id BIGINT,
-    name TEXT,
     x1 REAL NOT NULL,
     y1 REAL NOT NULL,
     x2 REAL NOT NULL,

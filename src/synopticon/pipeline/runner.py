@@ -352,8 +352,7 @@ def run_extract(
                     conn, settings, row, space, version, detector, ensemble,
                     img, crops_dir, restoration_on, restore_fn, stats, cv2,
                 )
-            if validation is not None:
-                assess_photo(conn, settings, row, validation, img, detector)
+            elif validation is not None:
                 conn.execute(
                     "DELETE FROM extract_skips WHERE space = ? AND photo_id = ?", (space, row["id"]),
                 )
@@ -372,6 +371,20 @@ def run_extract(
             log.warning("%s", message)
             log.debug("extract: traceback for photo %s", row["id"], exc_info=exc)
             emitter.log("warning", message, phase="extract")
+        else:
+            if validation is not None:
+                try:
+                    assess_photo(conn, settings, row, validation, img, detector)
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    stats.errors += 1
+                    message = (
+                        f"Annotation validation failed for {space} photo {row['id']}. "
+                        f"Detection saved. The next run will retry validation. {exc}"
+                    )
+                    log.warning("%s", message, exc_info=True)
+                    emitter.log("warning", message, phase="extract")
         emitter.progress("extract", i + 1, len(rows), space=space)
 
     if stats.skipped:

@@ -22,7 +22,7 @@ def assessment_version(settings: Settings) -> str:
 # Keep these comparisons independent of synced_at: a sync rewrites identical rows.
 JOIN_CURRENT = """
 LEFT JOIN annotation_assessments a ON a.space = s.space AND a.syno_face_id = s.syno_face_id
-    AND a.photo_id = s.photo_id AND a.person_id IS s.person_id AND a.name IS s.name
+    AND a.photo_id = s.photo_id
     AND a.x1 = s.x1 AND a.y1 = s.y1 AND a.x2 = s.x2 AND a.y2 = s.y2
     AND a.cache_key IS p.cache_key AND a.indexed_time IS p.indexed_time
     AND a.filesize IS p.filesize AND a.version = ?
@@ -51,5 +51,5 @@ def list_assessments(conn: Connection, settings: Settings, space: str | None = N
                 f"The last extraction could not read the original ({skip})."
                 if skip else "No current assessment. Run extract with validation enabled."
             )
-            result.update(verdict="uncertain", reason=reason)
+            result.update(verdict="uncertain" if skip else "unscanned", reason=reason)
         yield result

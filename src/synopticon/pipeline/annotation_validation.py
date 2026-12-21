@@ -115,13 +115,13 @@ def assess_photo(conn, settings, photo, version, img, detector):
             fid = None
             reason += " The matched extraction has no original embedding."
         conn.execute(
-            "INSERT INTO annotation_assessments (space, syno_face_id, photo_id, person_id, name, "
+            "INSERT INTO annotation_assessments (space, syno_face_id, photo_id, "
             "x1, y1, x2, y2, cache_key, indexed_time, filesize, version, face_id, verdict, reason) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(space, syno_face_id) DO UPDATE SET "
-            "photo_id=excluded.photo_id, person_id=excluded.person_id, name=excluded.name, "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(space, syno_face_id) DO UPDATE SET "
+            "photo_id=excluded.photo_id, "
             "x1=excluded.x1, y1=excluded.y1, x2=excluded.x2, y2=excluded.y2, "
             "cache_key=excluded.cache_key, indexed_time=excluded.indexed_time, filesize=excluded.filesize, "
             "version=excluded.version, face_id=excluded.face_id, verdict=excluded.verdict, reason=excluded.reason",
-            (photo["space"], sid, photo["id"], row["person_id"], row["name"], *box,
+            (photo["space"], sid, photo["id"], *box,
              photo["cache_key"], photo["indexed_time"], photo["filesize"], version, fid, verdict, reason),
         )

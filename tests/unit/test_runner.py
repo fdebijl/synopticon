@@ -439,20 +439,24 @@ def test_validation_reuses_extraction_and_current_annotation_assessments(env, mo
     ]
     excluded = set()
     assert label_faces_with_ids(conn, settings, excluded=excluded) == (
-        {initial_ids[0]: ("personal", 9)}, {initial_ids[0]: 10},
+        {initial_ids[0]: ("personal", 9)}, {initial_ids[0]: 10, initial_ids[1]: 20},
     )
-    assert excluded == {initial_ids[1]}
+    assert not excluded
 
     conn.execute("UPDATE syno_faces SET synced_at = 11")
     conn.commit()
     assert extract().photos_processed == 0
     assert checked == [1]
 
-    conn.execute("UPDATE syno_faces SET person_id = 12 WHERE syno_face_id = 10")
+    conn.execute("UPDATE syno_faces SET person_id = 12, name = 'New' WHERE syno_face_id = 10")
     conn.commit()
+    assert extract().photos_processed == 0
+    assert label_faces_with_ids(conn, settings)[0] == {initial_ids[0]: ("personal", 12)}
+    conn.execute("UPDATE syno_faces SET x1 = .11 WHERE syno_face_id = 10")
+    conn.commit()
+    assert next(list_assessments(conn, settings))["verdict"] == "unscanned"
     assert not label_faces_with_ids(conn, settings)[0]
     assert extract().photos_processed == 1
-    assert label_faces_with_ids(conn, settings)[0] == {initial_ids[0]: ("personal", 12)}
 
     settings.detection.min_face_px += 1
     assert not label_faces_with_ids(conn, settings)[0]
@@ -529,3 +533,56 @@ def test_unreadable_annotation_is_uncertain(env, tmp_path):
     finding = next(list_assessments(conn, settings))
     assert finding["verdict"] == "uncertain"
     assert "could not read" in finding["reason"]
+
+
+def test_validation_failure_keeps_detection_and_retries_only_assessment(env, monkeypatch):
+    from synopticon.db.annotation_assessments import list_assessments
+
+    conn, settings, _ = env
+    settings.detection.validate_annotations = True
+    _annotation(conn, 10, (0.1, 0.1, 0.3, 0.3))
+    conn.commit()
+    assess = runner.assess_photo
+
+    def fail_after_write(*args):
+        assess(*args)
+        raise OSError("validation failed after writing evidence")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "assess_photo", fail_after_write)
+        stats = _run(env)
+    assert (stats.photos_processed, stats.skipped, stats.errors) == (1, 0, 1)
+    assert conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0] == 4
+    assert conn.execute("SELECT COUNT(*) FROM extract_skips").fetchone()[0] == 0
+    assert next(list_assessments(conn, settings))["verdict"] == "unscanned"
+    assert _run(env).faces_found == 0
+    assert next(list_assessments(conn, settings))["verdict"] == "usable"
+    assert _run(env).photos_processed == 0
+
+
+def test_only_non_faces_leave_grouping(env):
+    from synopticon.cluster.crossref import label_faces_with_ids, run_clustering
+
+    conn, settings, _ = env
+    settings.detection.validate_annotations = True
+    _run(env)
+    _annotation(conn, 10, (0.1, 0.1, 0.3, 0.3))
+    _annotation(conn, 20, (0.5, 0.5, 0.7, 0.7))
+    conn.commit()
+    labels, matched = label_faces_with_ids(conn, settings)
+    assert labels == {}
+    assert len(matched) == 2
+
+    def grouped():
+        run = run_clustering(conn, settings)
+        return {r[0] for r in conn.execute(
+            "SELECT face_id FROM cluster_members WHERE run_id = ?", (run,)
+        )}
+
+    assert grouped() == set(matched)
+    _run(env)
+    conn.execute("UPDATE annotation_assessments SET verdict = 'uncertain' WHERE syno_face_id = 10")
+    conn.execute("UPDATE annotation_assessments SET verdict = 'high_confidence_non_face' WHERE syno_face_id = 20")
+    conn.commit()
+    assert grouped() == {fid for fid, sid in matched.items() if sid == 10}
+    assert conn.execute("SELECT COUNT(*) FROM review_queue").fetchone()[0] == 0

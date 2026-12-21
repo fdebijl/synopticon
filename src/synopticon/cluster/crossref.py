@@ -79,7 +79,8 @@ def label_faces_with_ids(
     Returns ``(labels, syno_face_ids)`` where ``syno_face_ids`` maps our
     face_id to the matched Synology face id. Only the IoU branch contributes
     to it — photo-level fallback labels have no syno_faces row, so those
-    faces are ineligible for reassignment (nothing to separate).
+    faces are ineligible for reassignment (nothing to separate). With validation
+    enabled a matched ID can also be present without a trusted identity label.
     """
     meta = _load_face_meta(conn)
     assessments = (
@@ -128,9 +129,13 @@ def label_faces_with_ids(
             sf = syno_list[si]
             if assessments is not None:
                 assessment = assessments.get((space, sf["syno_face_id"]))
-                if not assessment or assessment["verdict"] != "usable" or assessment["face_id"] != fid:
+                if assessment and assessment["verdict"] == "high_confidence_non_face":
                     if excluded is not None:
                         excluded.add(fid)
+                    continue
+                if not assessment or assessment["verdict"] != "usable" or assessment["face_id"] != fid:
+                    # Preserve occupancy so a withheld label cannot turn into a fresh assign.
+                    syno_face_ids[fid] = sf["syno_face_id"]
                     continue
             if sf["person_id"] is not None:
                 labels[fid] = (space, int(sf["person_id"]))
@@ -310,7 +315,7 @@ def _crossref_core(
             p_space, p_id = info.mapped_person
             for pos in info.members:
                 fid = int(face_ids[pos])
-                if fid in label_map:
+                if fid in label_map or (syno_face_ids is not None and fid in syno_face_ids):
                     continue
                 meta = face_meta.get(fid)
                 if meta is None or meta["space"] != p_space:
@@ -393,6 +398,8 @@ def _crossref_core(
 
         # --- new_person ---
         if info.labeled_total == 0 and len(info.members) >= cfg.new_person_min_faces:
+            if syno_face_ids and any(int(face_ids[p]) in syno_face_ids for p in info.members):
+                continue
             # Distinct photos, not faces: a burst of near-identical shots is one
             # moment, and a stranger caught in one is not a person worth creating.
             photos = {
@@ -606,7 +613,7 @@ def _nearest_person(
             continue
         current = label_map.get(fid)
         if current is None:
-            if fid in predicted_person:
+            if fid in predicted_person or (syno_face_ids is not None and fid in syno_face_ids):
                 continue
         elif (
             syno_face_ids is None

@@ -350,5 +350,8 @@ def test_annotation_assessment_roundtrip_and_staleness(pg):
     assert finding["syno_face_id"] == annotation_id
     assert finding["verdict"] == "high_confidence_non_face"
     conn.execute("UPDATE syno_faces SET person_id = 23 WHERE syno_face_id = ?", (annotation_id,))
-    assert next(list_assessments(conn, settings))["verdict"] == "uncertain"
+    assert next(list_assessments(conn, settings))["person_id"] == 23
+    assert not work()
+    conn.execute("UPDATE syno_faces SET x1 = .3 WHERE syno_face_id = ?", (annotation_id,))
+    assert next(list_assessments(conn, settings))["verdict"] == "unscanned"
     assert work()
