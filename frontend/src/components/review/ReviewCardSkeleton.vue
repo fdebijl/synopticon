@@ -10,8 +10,7 @@
     <div class="skeleton skeleton-line"></div>
     <div class="skeleton skeleton-line"></div>
     <div class="card-actions">
-      <div class="skeleton skeleton-btn"></div>
-      <div class="skeleton skeleton-btn"></div>
+      <div v-for="n in 4" :key="n" class="skeleton skeleton-btn"></div>
     </div>
   </div>
 </template>
@@ -36,9 +35,11 @@
   width: 72px;
   height: 26px;
 }
-/* Mirrors ReviewCard's action row so the swap-in doesn't reflow. */
+/* Mirrors ReviewCard's action grid so the swap-in doesn't reflow. */
 .card-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  justify-items: center;
   gap: var(--sp-2);
   margin-top: var(--sp-2);
 }

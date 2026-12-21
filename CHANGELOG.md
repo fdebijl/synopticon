@@ -37,6 +37,11 @@ Dependency bumps are left out unless they change behaviour.
 - Deduplicate photos on the Utilities page now warns you when some photos have not been hashed yet,
   since duplicates among those can be missed.
 
+### Changed
+
+- Review cards now label their buttons Correct and Incorrect instead of a check and a cross, and
+  lay the actions out in an even two-column grid.
+
 ## [0.28.0] - 2026-12-10
 
 ### Added
