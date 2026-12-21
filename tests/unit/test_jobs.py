@@ -248,6 +248,24 @@ def test_crash_with_no_events_still_explains_itself(manager_factory):
     assert "got as far as here" in _log_messages(jm, jid)
 
 
+def test_terminal_state_is_never_visible_without_its_closing_events(
+    manager_factory, monkeypatch
+):
+    """A reader that sees a finished job also sees its `error` and `final` events."""
+    jm = manager_factory(_SCRIPT_CRASH)
+    ingest = jm._ingest_event
+
+    def slow_ingest(job, evt):
+        if evt.get("event") in {"error", "final"}:
+            time.sleep(0.3)
+        ingest(job, evt)
+
+    monkeypatch.setattr(jm, "_ingest_event", slow_ingest)
+    jid = jm.submit("crash")
+    _wait_state(jm, jid, "failed")
+    assert [e["event"] for e in jm.events(jid)][-2:] == ["error", "final"]
+
+
 def test_error_event_is_not_synthesized_when_command_reported_one(manager_factory, tmp_path):
     """An explicit `error` event is authoritative; no second one is invented."""
     script = r"""

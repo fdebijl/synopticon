@@ -1020,6 +1020,8 @@ class JobManager:
         stdout_f.close()
         stderr_f.close()
 
+        # One lock for the state and its closing events: a reader that saw a
+        # terminal state without them would end the stream and lose the error.
         with self._lock:
             job.exit_code = rc
             job.ended_at = time.time()
@@ -1035,33 +1037,33 @@ class JobManager:
             if reason:
                 job.error = reason
             self._set_state(job, state)
-        # A failure the command did not narrate itself must still say *something*
-        # useful: promote the tail of stderr into a real `error` event so the UI
-        # has a headline instead of just a red "failed" chip.
-        if reason:
-            self._ingest_event(
+            # A failure the command did not narrate itself must still say *something*
+            # useful: promote the tail of stderr into a real `error` event so the UI
+            # has a headline instead of just a red "failed" chip.
+            if reason:
+                self._ingest_event(
+                    job,
+                    {
+                        "v": 1,
+                        "ts": time.time(),
+                        "event": "error",
+                        "message": reason,
+                        "exit_code": rc,
+                    },
+                )
+            # Synthesize the authoritative terminal event (exit code is truth).
+            self._ingest(
                 job,
-                {
-                    "v": 1,
-                    "ts": time.time(),
-                    "event": "error",
-                    "message": reason,
-                    "exit_code": rc,
-                },
+                json.dumps(
+                    {
+                        "v": 1,
+                        "ts": time.time(),
+                        "event": "final",
+                        "state": job.state,
+                        "exit_code": rc,
+                    }
+                ),
             )
-        # Synthesize the authoritative terminal event (exit code is truth).
-        self._ingest(
-            job,
-            json.dumps(
-                {
-                    "v": 1,
-                    "ts": time.time(),
-                    "event": "final",
-                    "state": job.state,
-                    "exit_code": rc,
-                }
-            ),
-        )
 
     # -- event tailing ------------------------------------------------------ #
 
