@@ -12,6 +12,7 @@ Dependency bumps are left out unless they change behaviour.
 
 ### Fixed
 
+- A failed job could occasionally finish in the GUI without showing its error message.
 - The "Hide …" toggles on the review page now load the whole queue, so the page no longer looks empty
   while matching items sit further down. Scrolling after deciding items also no longer skips some of
   the queue.
