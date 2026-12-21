@@ -229,6 +229,8 @@ class ClusterResult:
     # face_id -> the confidence its assign carries, proposed or not; untagged faces only
     predicted_confidence: dict[int, float]
     reassigns: list[dict] = field(default_factory=list)
+    # Subset of predicted_confidence from nearest-person attribution, before proposal filters.
+    nearest_predictions: set[int] = field(default_factory=set)
 
 
 def _relabel_contiguous(labels: np.ndarray) -> np.ndarray:
@@ -547,6 +549,7 @@ def _crossref_core(
         predicted_person=predicted_person,
         reassigns=reassigns,
         predicted_confidence=predicted_confidence,
+        nearest_predictions=set(nearest_predicted),
     )
 
 

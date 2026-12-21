@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import itertools
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 
@@ -27,6 +28,20 @@ def by_confidence(scored: list[tuple[float, bool]]):
     for t in THRESHOLDS:
         kept = [right for confidence, right in scored if confidence >= t]
         yield f"{t:.2f}", (sum(kept) / len(kept) if kept else None), len(kept), sum(kept)
+
+
+def source_metrics(
+    scores: dict[str, list[tuple[float, bool]]], total: int, *, measure: Literal["coverage", "recall"]
+) -> dict:
+    """Both sources share the pooled denominator for coverage or recall."""
+    metrics = {}
+    for source in ("cluster", "nearest"):
+        for floor, precision, kept, right in by_confidence(scores.get(source, [])):
+            metrics[f"{source}_count_at_{floor}"] = kept
+            metrics[f"{source}_precision_at_{floor}"] = precision
+            numerator = kept if measure == "coverage" else right
+            metrics[f"{source}_{measure}_at_{floor}"] = numerator / total if total else None
+    return metrics
 
 
 def _stratified_mask(
@@ -126,6 +141,7 @@ def run_holdout(
     settings: Settings,
     mask_fraction: float = 0.2,
     seed: int = 42,
+    by_source: bool = False,
 ) -> dict:
     full_labels = crossref.label_faces(conn, settings)
     masked = _stratified_mask(full_labels, mask_fraction, seed)
@@ -137,13 +153,18 @@ def run_holdout(
     # Recovery on masked pairs.
     total = 0
     scored: list[tuple[float, bool]] = []
+    sources: dict[str, list[tuple[float, bool]]] = {}
     for fid in masked:
         if fid not in present:
             continue
         total += 1
         pred = result.predicted_person.get(fid)
         if pred is not None:
-            scored.append((result.predicted_confidence[fid], pred == full_labels[fid]))
+            score = (result.predicted_confidence[fid], pred == full_labels[fid])
+            scored.append(score)
+            if by_source:
+                source = "nearest" if fid in result.nearest_predictions else "cluster"
+                sources.setdefault(source, []).append(score)
     correct = sum(right for _, right in scored)
     recovery_recall = correct / total if total else 1.0
     recovery_precision = correct / len(scored) if scored else 1.0
@@ -151,6 +172,9 @@ def run_holdout(
     for floor, precision, kept, _ in by_confidence(scored):
         floors[f"precision_at_{floor}"] = precision
         floors[f"coverage_at_{floor}"] = kept / total if total else None
+
+    if by_source:
+        floors.update(source_metrics(sources, total, measure="coverage"))
 
     clustering_metrics = _pairwise_and_bcubed(face_ids, result.labels, full_labels)
 
@@ -191,6 +215,7 @@ def grid_search(
     grid: dict[str, list],
     mask_fraction: float = 0.2,
     seed: int = 42,
+    by_source: bool = False,
 ) -> list[dict]:
     """Grid over edge_threshold/knn_k/algorithm/majority/assign_sim → CSV."""
     keys = list(grid.keys())
@@ -205,7 +230,7 @@ def grid_search(
                 setattr(s.clustering, k, v)
             else:
                 setattr(s.crossref, k, v)
-        metrics = run_holdout(conn, s, mask_fraction=mask_fraction, seed=seed)
+        metrics = run_holdout(conn, s, mask_fraction=mask_fraction, seed=seed, by_source=by_source)
         rows.append({**overrides, **metrics})
 
     out_path = Path(settings.storage.data_dir) / "eval_grid.csv"

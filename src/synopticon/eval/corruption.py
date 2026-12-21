@@ -17,7 +17,7 @@ import numpy as np
 from ..cluster import crossref, graph
 from ..config import Settings
 from ..db import Connection
-from .holdout import by_confidence
+from .holdout import by_confidence, source_metrics
 
 PersonKey = crossref.PersonKey
 MODES = ("random", "lookalike")
@@ -111,6 +111,7 @@ def run_corruption(
     fraction: float = 0.05,
     seed: int = 42,
     modes: tuple[str, ...] = MODES,
+    by_source: bool = False,
 ) -> dict:
     face_ids, X = graph.load_fused(conn, settings)
     indices, sims = graph.build_or_load_graph(settings, face_ids, X)
@@ -154,11 +155,15 @@ def run_corruption(
         n = len(corrupted)
         confidence = {r["payload"]["face_id"]: r["confidence"] for r in result.reassigns}
         floors = {}
-        for floor, precision, _, right in by_confidence(
-            [(confidence[f], f in caught) for f in caught | misdirected | false_alarms]
-        ):
+        scored = {f: (confidence[f], f in caught) for f in caught | misdirected | false_alarms}
+        for floor, precision, _, right in by_confidence(list(scored.values())):
             floors[f"precision_at_{floor}"] = precision
             floors[f"recall_at_{floor}"] = right / n if n else None
+        if by_source:
+            sources: dict[str, list[tuple[float, bool]]] = {}
+            for fid, score in scored.items():
+                sources.setdefault(found[fid][1], []).append(score)
+            floors.update(source_metrics(sources, n, measure="recall"))
         metrics[mode] = {
             "corrupted": n,
             "caught": len(caught),
