@@ -266,46 +266,48 @@ onBeforeRouteLeave(async () => {
 </script>
 
 <template>
-  <p v-if="loading" class="settings-loading">Loading configuration…</p>
-  <p v-else-if="loadError" class="settings-loading">{{ loadError }}</p>
+  <div>
+    <p v-if="loading" class="settings-loading">Loading configuration…</p>
+    <p v-else-if="loadError" class="settings-loading">{{ loadError }}</p>
 
-  <template v-else>
-    <div
-      v-for="sec in sections"
-      :key="sec.key"
-      class="settings-panel"
-      v-show="activeSection === sec.key"
-    >
-      <div class="card">
-        <SchemaField
-          v-for="f in sec.fields"
-          :key="f.dotted"
-          :field="f"
-          v-model="model[f.dotted]"
-          :raw-value="rawValues[f.dotted]"
-          :env-override="envSet.has(f.dotted)"
-          :error="errors[f.dotted] ?? null"
-        />
-      </div>
-    </div>
-
-    <div class="save-bar">
-      <button class="btn btn-primary" type="button" :disabled="!dirty || saving" @click="save">
-        Save changes
-      </button>
-      <button class="btn btn-ghost" type="button" @click="discard">Discard</button>
-      <button
-        v-if="lockoutRetry"
-        class="btn btn-danger"
-        type="button"
-        :disabled="saving"
-        @click="saveAnyway"
+    <template v-else>
+      <div
+        v-for="sec in sections"
+        :key="sec.key"
+        class="settings-panel"
+        v-show="activeSection === sec.key"
       >
-        Save anyway
-      </button>
-      <span class="save-status" :class="statusClass" aria-live="polite">{{ statusText }}</span>
-    </div>
-  </template>
+        <div class="card">
+          <SchemaField
+            v-for="f in sec.fields"
+            :key="f.dotted"
+            :field="f"
+            v-model="model[f.dotted]"
+            :raw-value="rawValues[f.dotted]"
+            :env-override="envSet.has(f.dotted)"
+            :error="errors[f.dotted] ?? null"
+          />
+        </div>
+      </div>
+
+      <div class="save-bar">
+        <button class="btn btn-primary" type="button" :disabled="!dirty || saving" @click="save">
+          Save changes
+        </button>
+        <button class="btn btn-ghost" type="button" @click="discard">Discard</button>
+        <button
+          v-if="lockoutRetry"
+          class="btn btn-danger"
+          type="button"
+          :disabled="saving"
+          @click="saveAnyway"
+        >
+          Save anyway
+        </button>
+        <span class="save-status" :class="statusClass" aria-live="polite">{{ statusText }}</span>
+      </div>
+    </template>
+  </div>
 </template>
 
 <style scoped>
@@ -324,7 +326,6 @@ onBeforeRouteLeave(async () => {
   padding: var(--sp-3) 0;
   margin-top: var(--sp-4);
   background: var(--bg);
-  border-top: 1px solid var(--border-soft);
 }
 .save-status {
   font-size: var(--fs-sm);

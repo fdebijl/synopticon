@@ -272,7 +272,7 @@ kbd {
 .topbar-spacer {
   flex: 1;
 }
-.nav-toggle {
+.icon-btn.nav-toggle {
   display: none;
 }
 .main {
@@ -311,7 +311,7 @@ kbd {
     z-index: 35;
     background: rgba(15, 25, 35, 0.4);
   }
-  .nav-toggle {
+  .icon-btn.nav-toggle {
     display: inline-flex;
   }
 }

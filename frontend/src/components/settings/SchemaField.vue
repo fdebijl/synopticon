@@ -123,6 +123,9 @@ const envMessage = computed(
   padding: var(--sp-3) 0;
   border-bottom: 1px solid var(--border-soft);
 }
+.field-row:last-child {
+  border-bottom: none;
+}
 .field-label .field-name {
   font-weight: 500;
 }

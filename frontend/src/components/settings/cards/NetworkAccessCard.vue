@@ -93,7 +93,7 @@ onMounted(() => void load())
 </script>
 
 <template>
-  <div class="card access-section network-access">
+  <div class="card network-access">
     <h3>Network access</h3>
 
     <p v-if="loading && !access" class="muted">Checking…</p>
@@ -184,9 +184,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.network-access {
-  max-width: 640px;
-}
 .summary {
   margin: var(--sp-2) 0;
 }

@@ -313,9 +313,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.two-step-card {
-  max-width: 640px;
-}
 .two-step-actions {
   display: flex;
   gap: var(--sp-2);

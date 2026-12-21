@@ -77,3 +77,29 @@ def test_dashboard_redirects_to_login_when_unauthenticated(app, db):
         r = c.get("/")
         assert r.status_code == 302
         assert r.headers["location"].startswith("/login")
+
+
+def test_stats_unhashed_matches_the_hash_pass(app, db):
+    from synopticon.sync.hashes import _fetch_work
+
+    _seed_user(db)
+    rows = [
+        # id, type, sha256, cache_key, hash_cache_key, deleted
+        (1, "photo", "aa", "k1", "k1", 0),
+        (2, "live", None, "k2", None, 0),
+        (3, "photo", "cc", "k3-edited", "k3", 0),
+        (4, "video", None, "k4", None, 0),
+        (5, "photo", None, "k5", None, 1),
+    ]
+    for pid, type_, sha, key, hash_key, deleted in rows:
+        db.execute(
+            "INSERT INTO photos (id, space, type, sha256, cache_key, hash_cache_key, "
+            "deleted, synced_at) VALUES (?, 'personal', ?, ?, ?, ?, ?, ?)",
+            (pid, type_, sha, key, hash_key, deleted, store.now()),
+        )
+    db.commit()
+    with TestClient(app) as c:
+        _login(c)
+        photos = c.get("/api/stats").json()["photos"]["personal"]
+    assert photos["hashable"] == 3
+    assert photos["unhashed"] == len(_fetch_work(db, "personal")) == 2

@@ -128,6 +128,11 @@ rendering the *same* reactive list — no dual-DOM projection. The choice persis
 query; infinite scroll fetches `/api/review/items`, and there is an undo stack plus a keyboard flow
 (y/n/s/j/k/u/arrows via `useKeyboard`).
 
+The "hide" toggles filter client-side, so while any of them is on the view loads the whole queue,
+one page at a time: with only the first pages loaded, a filter could show an empty grid while matches
+sat further down. Pages are keyed on the last item id (`after`), not an offset, because deciding an
+item removes it from the `pending` set and an offset would then skip as many unseen items.
+
 Every crop `<img>` in `ReviewCard.vue` and `ReviewFocus.vue` carries `loading="lazy"
 decoding="async"`. A 100-item grid otherwise fires 100+ image requests at once on every scroll
 page. The fixed `width`/`height` in those components' scoped styles mean lazy loading costs no

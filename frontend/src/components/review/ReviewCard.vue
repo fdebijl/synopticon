@@ -279,18 +279,18 @@ function onActivate(e: Event): void {
            the human overruled, so there is no score left to show. -->
       <div class="muted">
         <template v-if="p.manual_target">you picked this person</template>
-        <template v-else>conf {{ fmt(item.confidence) }}</template>
+        <template v-else>confidence {{ fmt(item.confidence) }}</template>
       </div>
     </template>
 
     <div class="muted card-kind">{{ item.kind }} · {{ displayStatus }}</div>
     <div class="card-actions">
       <button
-        class="btn btn-sm btn-primary"
+        class="btn btn-sm btn-ghost"
         type="button"
         @click="emit('decide', 'approve')"
       >
-        &check; <kbd>y</kbd>
+        Correct <kbd>y</kbd>
       </button>
       <button
         class="btn btn-sm btn-ghost"
@@ -298,7 +298,7 @@ function onActivate(e: Event): void {
         title="Not now: Group faces may suggest this again on its next run"
         @click="emit('decide', 'reject')"
       >
-        &cross; <kbd>n</kbd>
+        Incorrect <kbd>n</kbd>
       </button>
       <button
         class="btn btn-sm btn-ghost"
@@ -412,14 +412,17 @@ function onActivate(e: Event): void {
   margin-top: var(--sp-1);
 }
 .card-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: var(--sp-2);
   margin-top: var(--sp-2);
 }
-/* Four actions do not fit one row of a 240px card: let a whole button drop to
-   the next row rather than squeeze its label. */
 .card-actions .btn {
+  justify-content: center;
   white-space: nowrap;
+}
+/* Merge and reassign cards have three actions: centre the last one. */
+.card-actions .btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 </style>

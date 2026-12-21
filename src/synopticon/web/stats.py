@@ -22,6 +22,8 @@ from ..db import Connection
 
 
 def _photo_stats(conn: Connection, spaces: list[str]) -> dict[str, dict[str, int]]:
+    # hashable/unhashed restate sync.hashes._fetch_work's filter; importing it
+    # would pull numpy + scipy into the web process.
     out: dict[str, dict[str, int]] = {}
     for space in spaces:
         row = conn.execute(
@@ -29,6 +31,11 @@ def _photo_stats(conn: Connection, spaces: list[str]) -> dict[str, dict[str, int
             "  COUNT(*) AS total, "
             "  COALESCE(SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END), 0) AS synced, "
             "  COALESCE(SUM(CASE WHEN sha256 IS NOT NULL AND deleted = 0 THEN 1 ELSE 0 END), 0) AS hashed, "
+            "  COALESCE(SUM(CASE WHEN deleted = 0 AND type IN ('photo', 'live') "
+            "    THEN 1 ELSE 0 END), 0) AS hashable, "
+            "  COALESCE(SUM(CASE WHEN deleted = 0 AND type IN ('photo', 'live') "
+            "    AND (sha256 IS NULL OR hash_cache_key IS NOT cache_key) "
+            "    THEN 1 ELSE 0 END), 0) AS unhashed, "
             "  COALESCE(SUM(CASE WHEN deleted = 1 THEN 1 ELSE 0 END), 0) AS deleted "
             "FROM photos WHERE space = ?",
             (space,),
@@ -37,6 +44,8 @@ def _photo_stats(conn: Connection, spaces: list[str]) -> dict[str, dict[str, int
             "total": int(row["total"]),
             "synced": int(row["synced"]),
             "hashed": int(row["hashed"]),
+            "hashable": int(row["hashable"]),
+            "unhashed": int(row["unhashed"]),
             "deleted": int(row["deleted"]),
         }
     return out

@@ -52,6 +52,24 @@ def test_load_review_items_pagination(conn, settings):
     assert queries.count_review_items(conn, kind="assign") == 5
 
 
+def test_load_review_items_after_survives_decisions_between_pages(conn, settings):
+    ids = [
+        _add_item(conn, "assign", {"face_id": None, "space": "personal", "photo_id": i})
+        for i in range(5)
+    ]
+
+    page1 = queries.load_review_items(conn, settings, limit=2)
+    for it in page1:
+        queries.decide_item(conn, it["item_id"], "approve")
+    page2 = queries.load_review_items(conn, settings, limit=2, after=page1[-1]["item_id"])
+    page3 = queries.load_review_items(
+        conn, settings, status="", limit=2, after=page2[-1]["item_id"]
+    )
+
+    assert [it["item_id"] for it in page2] == ids[2:4]
+    assert [it["item_id"] for it in page3] == ids[4:]
+
+
 def test_load_review_items_kind_and_status_filter(conn, settings):
     _add_item(conn, "assign", {"space": "personal"}, status="pending")
     _add_item(conn, "assign", {"space": "personal"}, status="approved")

@@ -6,7 +6,8 @@
 // Owns: items[] + total + a session-local decision per item; kind/status filters
 // and the "hide" toggles; the grid|focus view (persisted to
 // localStorage "reviewView" and the ?view=focus query param, dropped for grid);
-// offset infinite scroll (page size 100); a session-local undo stack (u);
+// infinite scroll paged by item id, or the whole queue while a "hide" toggle is
+// on; a session-local undo stack (u);
 // keyboard flow y/n/s/j/k + ←/→ in focus; suggested-name editing; and refreshing
 // the pending counts after mutations.
 //
@@ -35,6 +36,7 @@ import PersonPickerDialog from '../components/review/PersonPickerDialog.vue'
 import { useKeyboard } from '../composables/useKeyboard'
 
 const PAGE_SIZE = 100
+const FULL_LOAD_PAGE_SIZE = 500 // the server's cap
 const KINDS = ['', 'assign', 'low_confidence', 'reassign', 'merge', 'merge_named', 'new_person']
 const STATUSES = ['pending', 'approved', 'rejected', 'hidden', 'applied', 'failed']
 const PREFETCH_MARGIN = 20 // focus: prefetch when within N of the loaded tail
@@ -103,6 +105,10 @@ const pendingCount = computed(() =>
   Object.values(counts.value.pending ?? {}).reduce((a, b) => a + b, 0),
 )
 
+const hiding = computed(
+  () => hideUnnamed.value || hideUnnamedMerges.value || hideHiddenTargets.value,
+)
+
 // Items shown in the grid / carousel (filtered by the "hide" toggles).
 // Filtered-out items are simply not rendered — equivalent to the old
 // body-class display:none, but reactive.
@@ -156,40 +162,54 @@ function select(i: number): void {
 }
 
 // -- data loading ------------------------------------------------------------ #
+// Bumped by reload() so a page requested under the old filters is discarded.
+let loadGeneration = 0
+
 async function loadMore(): Promise<void> {
   if (loading.value || exhausted.value) return
+  const generation = loadGeneration
+  const limit = hiding.value ? FULL_LOAD_PAGE_SIZE : PAGE_SIZE
+  const after = items.value[items.value.length - 1]?.item_id ?? 0
   loading.value = true
   try {
     const url =
       `/api/review/items?kind=${encodeURIComponent(kind.value)}` +
       `&status=${encodeURIComponent(status.value)}` +
-      `&limit=${PAGE_SIZE}&offset=${items.value.length}`
+      `&limit=${limit}&after=${after}`
     const res = await getJSON<ReviewItemsResponse>(url)
+    if (generation !== loadGeneration) return
     total.value = res.total
     const mapped: ClientReviewItem[] = (res.items || []).map((it: ReviewItem) => ({
       ...it,
       decision: null,
     }))
     items.value.push(...mapped)
-    if (!res.items || !res.items.length || items.value.length >= total.value) {
+    if (mapped.length < limit) {
       exhausted.value = true
+      // The server's total no longer counts items decided this session.
+      total.value = items.value.length
     }
+    if (selectedId.value == null) select(0)
   } catch (e) {
-    toast(errMsg(e), 'error')
+    if (generation === loadGeneration) toast(errMsg(e), 'error')
+    return
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
-  if (view.value === 'focus') maybePrefetch()
+  // The hide toggles filter client-side, so a match can sit on any later page.
+  if (hiding.value) void loadMore()
+  else if (view.value === 'focus') maybePrefetch()
 }
 
 async function reload(): Promise<void> {
+  loadGeneration++
+  loading.value = false
   items.value = []
   total.value = 0
   exhausted.value = false
   selectedId.value = null
   undoStack.value = []
   await loadMore()
-  select(0)
 }
 
 async function refreshCounts(): Promise<void> {
@@ -416,6 +436,7 @@ watch([hideUnnamed, hideUnnamedMerges, hideHiddenTargets], () => {
   writeFlag('hideUnnamedMerges', hideUnnamedMerges.value)
   writeFlag('hideHiddenTargets', hideHiddenTargets.value)
   select(0)
+  if (hiding.value) void loadMore()
 })
 
 // Re-home selection / prefetch when focus resolves a new current item.

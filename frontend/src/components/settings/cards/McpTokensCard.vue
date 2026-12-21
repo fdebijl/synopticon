@@ -250,9 +250,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.mcp-section {
-  max-width: 760px;
-}
 .mcp-state {
   display: flex;
   align-items: center;
@@ -283,6 +280,16 @@ onMounted(() => void load())
 }
 .scope-desc {
   display: block;
+}
+@media (hover: hover) {
+  .scope-desc {
+    color: var(--text-3);
+    transition: color 0.15s;
+  }
+  .scope-row:hover .scope-desc,
+  .scope-row:has(:focus-visible) .scope-desc {
+    color: var(--text-2);
+  }
 }
 .danger-badge {
   background: rgba(216, 67, 67, 0.14);
