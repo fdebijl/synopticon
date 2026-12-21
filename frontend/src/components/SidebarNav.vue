@@ -119,6 +119,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.brand,
+.brand:hover {
+  color: var(--text);
+  text-decoration: none;
+}
 .sidebar-footer {
   margin-top: auto;
   padding-top: var(--sp-2);
