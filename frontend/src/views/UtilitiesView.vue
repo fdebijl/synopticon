@@ -5,13 +5,15 @@
 // it shares the standard JobPanel and the typed-phrase consent gate the server
 // re-checks in validate_consent. The two backups are plain downloads rather
 // than jobs — what they produce is a file the browser has to receive, not a log.
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import JobPanel from '../components/JobPanel.vue'
 import UnhidePerson from '../components/UnhidePerson.vue'
 import QuickMerger from '../components/QuickMerger.vue'
 import { ApiError, getJSON, downloadFile } from '../api/client'
+import type { Stats } from '../api/types'
 import { toast } from '../stores/toasts'
 import { confirm } from '../composables/useConfirm'
+import { num } from '../utils/format'
 
 const PHRASE_DEDUPE = 'delete duplicates'
 
@@ -23,6 +25,14 @@ interface BackupInfo {
   database: { backend: string; bytes: number | null }
 }
 const backup = ref<BackupInfo | null>(null)
+const photoStats = ref<Stats['photos'] | null>(null)
+const hashCoverage = computed(() => {
+  const spaces = Object.values(photoStats.value ?? {})
+  return {
+    total: spaces.reduce((n, s) => n + s.hashable, 0),
+    missing: spaces.reduce((n, s) => n + s.unhashed, 0),
+  }
+})
 const includeSecrets = ref(false)
 const busyConfig = ref(false)
 const busyDatabase = ref(false)
@@ -96,6 +106,11 @@ onMounted(() => {
     .catch(() => {
       /* the cards still work; only the blurb is missing */
     })
+  getJSON<Stats>('/api/stats')
+    .then((s) => (photoStats.value = s.photos))
+    .catch(() => {
+      /* dedupe still works; only the coverage warning is missing */
+    })
 })
 
 function startJob(
@@ -152,18 +167,25 @@ async function dedupeApply(): Promise<void> {
     <section class="card util-card">
       <h3>Deduplicate photos</h3>
       <p class="muted">
-        Delete duplicate photos from the NAS using stored hashes. Dry run is free; applying deletes
-        on the NAS.
+        Delete duplicate photos from the NAS using stored hashes, either exact (sha256) or visual (pHash) duplicates. 
+        Visual duplicates are determined by a Hamming distance threshold; the default is 5, which is a good balance between catching near-duplicates and avoiding false positives.
+        
+        <span v-if="hashCoverage.missing" class="hash-warning">
+          Heads up: {{ num(hashCoverage.missing) }} of your {{ num(hashCoverage.total) }} photos
+          still need to be hashed, so some duplicates may be missed. To fix that, run Sync from the
+          <RouterLink to="/pipeline">Pipeline page</RouterLink> with “compute content hashes” turned
+          on.
+        </span>
       </p>
       <div class="util-opts">
         <label class="opt-check"
-          ><input type="checkbox" v-model="dedupe.exact" /> exact (sha256 identical)</label
+          ><input type="checkbox" v-model="dedupe.exact" /> exact (sha256)</label
         >
         <label class="opt-check"
-          ><input type="checkbox" v-model="dedupe.visual" /> visual (pHash near-duplicates)</label
+          ><input type="checkbox" v-model="dedupe.visual" /> visual (pHash)</label
         >
         <div class="opt-row">
-          <label for="dd-threshold">Hamming threshold</label>
+          <label for="dd-threshold">Threshold:</label>
           <input
             class="input input-sm"
             id="dd-threshold"
@@ -176,9 +198,9 @@ async function dedupeApply(): Promise<void> {
         </div>
       </div>
       <div class="util-actions">
-        <button type="button" class="btn" @click="dedupePreview">Dry run</button>
+        <button type="button" class="btn" @click="dedupePreview">Preview</button>
         <button type="button" class="btn btn-danger" @click="dedupeApply">
-          Delete duplicates…
+          Delete duplicates
         </button>
       </div>
     </section>
@@ -186,12 +208,10 @@ async function dedupeApply(): Promise<void> {
     <section class="card util-card">
       <h3>Back up settings</h3>
       <p class="muted">
-        Download your configuration file. Restore it by putting it back where it came from<template
-          v-if="backup?.config"
-        >
-          (<code>{{ backup.config.path }}</code
-          >)</template
-        >.
+        Download your configuration file. You can restore it later by putting it back at
+        <template v-if="backup?.config">
+          <code>{{ backup.config.path }}</code>
+        </template>.
       </p>
       <div class="util-opts">
         <label class="opt-check"
@@ -199,7 +219,7 @@ async function dedupeApply(): Promise<void> {
           plain text)</label
         >
         <p class="muted hint">
-          Left off, these are blanked out and you re-enter them after restoring:
+          If you disable this, you will need to manually enter the following passwords after restoring the config: 
           {{ backup?.config.secret_keys.join(', ') || 'every password' }}.
         </p>
       </div>
@@ -213,8 +233,7 @@ async function dedupeApply(): Promise<void> {
     <section class="card util-card">
       <h3>Download database</h3>
       <p class="muted">
-        A full copy of everything Synopticon knows — photos, faces, embeddings, face groups, review
-        decisions and your account. Nothing is deleted and the NAS is untouched.
+        Download a full copy of your Synopticon database. This is useful for offline analysis or backup purposes. The database will be exported in a portable format.
       </p>
       <p v-if="backup" class="muted">{{ databaseNote() }}</p>
       <div class="util-actions">
@@ -227,6 +246,9 @@ async function dedupeApply(): Promise<void> {
 </template>
 
 <style scoped>
+.hash-warning {
+  color: var(--warn);
+}
 .util-page {
   display: flex;
   flex-direction: column;

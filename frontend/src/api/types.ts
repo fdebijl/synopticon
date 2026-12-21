@@ -38,6 +38,9 @@ export interface PhotoSpaceStats {
   total: number
   synced: number
   hashed: number
+  // Photos the hash pass covers (no videos), and how many it still has to do.
+  hashable: number
+  unhashed: number
   deleted: number
 }
 

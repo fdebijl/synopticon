@@ -184,7 +184,7 @@ SCHEDULABLE: dict[str, ScheduleForm] = {
         fields=(
             FormField("exact", "Byte-identical (sha256)", "bool", default=True),
             FormField("visual", "Near-duplicates (pHash)", "bool"),
-            FormField("threshold", "pHash distance", "int", help="0-64, default 6."),
+            FormField("threshold", "pHash distance", "int", help="0-64, default 5."),
             _SPACE,
         ),
     ),

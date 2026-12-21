@@ -34,6 +34,9 @@ Dependency bumps are left out unless they change behaviour.
   to them; the default `suggest` keeps today's behaviour. Merges are not affected. The review page
   also has a "Hide suggestions for hidden people" toggle. (#208)
 
+- Deduplicate photos on the Utilities page now warns you when some photos have not been hashed yet,
+  since duplicates among those can be missed.
+
 ## [0.28.0] - 2026-12-10
 
 ### Added
