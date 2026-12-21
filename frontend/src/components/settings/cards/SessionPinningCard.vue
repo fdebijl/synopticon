@@ -145,9 +145,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.pinning-section {
-  max-width: 640px;
-}
 .observed {
   display: grid;
   grid-template-columns: max-content 1fr;

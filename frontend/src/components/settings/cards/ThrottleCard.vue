@@ -179,9 +179,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.throttle-section {
-  max-width: 720px;
-}
 .throttle-section h4 {
   margin: var(--sp-4) 0 var(--sp-1);
   font-size: var(--fs-base);

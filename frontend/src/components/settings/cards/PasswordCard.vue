@@ -52,14 +52,11 @@ async function changePassword(): Promise<void> {
 </template>
 
 <style scoped>
-.password-section {
-  max-width: 640px;
-}
 .password-form {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--sp-2);
-  max-width: 380px;
   margin-top: var(--sp-3);
 }
 .password-form label {
@@ -68,5 +65,9 @@ async function changePassword(): Promise<void> {
 }
 .password-form label span {
   margin-right: var(--sp-3);
+}
+.password-form .input {
+  box-sizing: content-box;
+  min-width: 32ch;
 }
 </style>

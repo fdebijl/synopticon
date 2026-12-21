@@ -216,9 +216,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.sign-in-log {
-  max-width: 900px;
-}
 .banner {
   border-left: 3px solid var(--warn);
   border-radius: var(--radius);

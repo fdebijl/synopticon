@@ -98,7 +98,6 @@ onMounted(() => void load())
 <style scoped>
 .models-section {
   margin-bottom: var(--sp-5);
-  max-width: 820px;
 }
 .models-table {
   width: 100%;

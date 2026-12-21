@@ -111,9 +111,6 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.keys-section {
-  max-width: 640px;
-}
 .key-form {
   display: flex;
   flex-direction: row;
