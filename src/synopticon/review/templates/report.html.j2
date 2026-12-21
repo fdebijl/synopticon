@@ -158,7 +158,7 @@
     <div><strong>{{ e.current_person_name or e.current_person_id }}</strong></div>
     <div class="muted">{{ e.space }} · photo {{ e.photo_id }} · Synology annotation {{ e.syno_face_id }}</div>
     <p>{{ e.reason }}</p>
-    <div class="muted">Highest cosine similarity to current identity {{ '%.3f'|format(e.max_current_cosine) }}</div>
+    <div class="muted">Closest match to another photo of this person · score {{ '%.3f'|format(e.max_current_cosine) }} (higher means a closer match)</div>
   </div>
 {% endfor %}
 </div>

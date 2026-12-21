@@ -1191,6 +1191,9 @@ def test_disagreement_report_stays_out_of_decisions(db_helpers, tmp_settings, mo
     assert "Existing identity disagreements (1)" in report.read_text()
     assert "Synology annotation 106" in report.read_text()
     assert "Current identity" in report.read_text()
+    assert "Closest match to another photo of this person · score 0.000" in report.read_text()
+    assert "higher means a closer match" in report.read_text()
+    assert "two untagged faces" in report.read_text()
     assert report.with_name("decisions.jsonl").read_text() == ""
     assert h.conn.execute("SELECT COUNT(*) FROM review_queue").fetchone()[0] == 0
 

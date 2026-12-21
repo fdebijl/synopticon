@@ -142,9 +142,9 @@ def find_disagreements(face_ids, X, labels, label_map, settings, face_meta, syno
             "peer_face_ids": [ids[p] for p in corroboration],
             "max_current_cosine": closest,
             "reason": (
-                f"The face is dissimilar to its current identity, including a coherent reference "
-                f"group photographed on {len(anchor)} separate days near the date of this photo. "
-                "It also matches two unlabelled faces photographed on separate days in its own cluster."
+                "This face looks different from the person shown in tagged photos "
+                f"taken on {len(anchor)} separate days around the same time. "
+                "It closely resembles two untagged faces photographed on different days."
             ),
         })
     return findings
