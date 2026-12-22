@@ -200,9 +200,18 @@ and `coverage_at_<floor>` the share of masked faces they cover.
 A prediction's confidence is the one its proposal would carry,
 whether it comes from the face's cluster or from its nearest person.
 
+Use `eval holdout --by-source` to compare those two prediction paths at each floor.
+For example, `nearest_count_at_0.90` counts nearest-person predictions scoring at
+least 0.90, and `nearest_precision_at_0.90` measures the fraction correct
+(`null` for zero predictions). `nearest_coverage_at_0.90` divides that count by
+all masked faces in the evaluation. The matching `cluster_` and `nearest_`
+coverages therefore sum to pooled coverage. These metrics include predictions
+even when an existing photo tag suppresses the proposal.
+
 | Option | Default | Description |
 |---|---|---|
 | `--mask-fraction FLOAT` | `0.2` | Fraction of known labels to mask. |
+| `--by-source` | off | Include separate cluster and nearest-person metrics alongside pooled results. |
 | `--seed INTEGER` | `42` | Random seed. |
 
 ### `eval corrupt`
@@ -210,10 +219,14 @@ Measure how well wrong Synology tags are caught. Moves a sample of correct tags 
 
 `precision_at_<floor>` and `recall_at_<floor>` repeat `precision` and `recall`
 for only the reassigns whose confidence reaches the floor, 0.50 to 0.95 as in `eval holdout`.
+With `--by-source`, each mode also reports counts and precision for each source.
+Source recall divides correct reassignments from that source by all corrupted
+tags in the mode, so the two recalls sum to pooled recall.
 
 | Option | Default | Description |
 |---|---|---|
 | `--fraction FLOAT` | `0.05` | Share of correct tags to move to the wrong person. |
+| `--by-source` | off | Include separate cluster and nearest-person metrics alongside pooled results. |
 | `--seed INTEGER` | `42` | Random seed. |
 | `--mode TEXT` | `both` | Who the wrong person is: `random`, `lookalike` (the most similar other person), or `both`. |
 
@@ -225,6 +238,7 @@ one row of `eval holdout` metrics per combination, the per-floor ones included.
 |---|---|---|
 | `GRID_JSON` (argument) | required | JSON of param→values, e.g. `'{"edge_threshold": [0.45, 0.5, 0.55]}'`. |
 | `--mask-fraction FLOAT` | `0.2` | Fraction of known labels to mask. |
+| `--by-source` | off | Include separate cluster and nearest-person metrics alongside pooled results. |
 | `--seed INTEGER` | `42` | Random seed. |
 
 ## Deduplication

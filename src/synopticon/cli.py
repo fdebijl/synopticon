@@ -1495,13 +1495,16 @@ def dedupe(
 def eval_holdout(
     mask_fraction: float = typer.Option(0.2),
     seed: int = typer.Option(42),
+    by_source: bool = typer.Option(
+        False, "--by-source", help="Also report cluster and nearest-person metrics separately."
+    ),
 ):
     """Mask a fraction of known labels, recluster, and measure recovery."""
     from synopticon.eval.holdout import run_holdout
 
     settings = _settings()
     conn = _conn(settings)
-    metrics = run_holdout(conn, settings, mask_fraction=mask_fraction, seed=seed)
+    metrics = run_holdout(conn, settings, mask_fraction=mask_fraction, seed=seed, by_source=by_source)
     typer.echo(json.dumps(metrics, indent=2))
 
 
@@ -1509,6 +1512,9 @@ def eval_holdout(
 def eval_corrupt(
     fraction: float = typer.Option(0.05, help="Share of correct tags to move to the wrong person."),
     seed: int = typer.Option(42),
+    by_source: bool = typer.Option(
+        False, "--by-source", help="Also report cluster and nearest-person metrics separately."
+    ),
     mode: str = typer.Option(
         "both",
         help="Who the wrong person is: random, lookalike (closest other person) or both.",
@@ -1523,7 +1529,7 @@ def eval_corrupt(
         raise typer.BadParameter(f"choose one of {', '.join(MODES)} or both", param_hint="--mode")
     settings = _settings()
     conn = _conn(settings)
-    metrics = run_corruption(conn, settings, fraction=fraction, seed=seed, modes=modes)
+    metrics = run_corruption(conn, settings, fraction=fraction, seed=seed, modes=modes, by_source=by_source)
     typer.echo(json.dumps(metrics, indent=2))
 
 
@@ -1532,13 +1538,16 @@ def eval_grid(
     grid_json: str = typer.Argument(..., help='e.g. \'{"edge_threshold": [0.45, 0.5, 0.55]}\''),
     mask_fraction: float = typer.Option(0.2),
     seed: int = typer.Option(42),
+    by_source: bool = typer.Option(
+        False, "--by-source", help="Also report cluster and nearest-person metrics separately."
+    ),
 ):
     """Grid-search tunables; writes eval_grid.csv under data_dir."""
     from synopticon.eval.holdout import grid_search
 
     settings = _settings()
     conn = _conn(settings)
-    rows = grid_search(conn, settings, json.loads(grid_json), mask_fraction=mask_fraction, seed=seed)
+    rows = grid_search(conn, settings, json.loads(grid_json), mask_fraction=mask_fraction, seed=seed, by_source=by_source)
     typer.echo(f"{len(rows)} combinations evaluated -> {settings.storage.data_dir / 'eval_grid.csv'}")
 
 

@@ -110,10 +110,15 @@ def test_reassigns_below_the_confidence_floor_drop_out(db_helpers, tmp_settings)
     _tagged_library(db_helpers, {pk: [_spread(p, f) for f in range(6)]
                                  for p, pk in enumerate((_A, _B, _C))})
 
-    metrics = corruption.run_corruption(db_helpers.conn, tmp_settings, fraction=0.1, seed=3)
+    metrics = corruption.run_corruption(db_helpers.conn, tmp_settings, fraction=0.1, seed=3, by_source=True)
 
     for mode in corruption.MODES:
         m = metrics[mode]
         assert m["recall"] == 1.0
         assert m["precision_at_0.70"] == m["recall_at_0.70"] == 1.0
         assert (m["precision_at_0.75"], m["recall_at_0.75"]) == (None, 0.0)
+        assert m["cluster_count_at_0.70"] == 2
+        assert m["cluster_recall_at_0.70"] == 1.0
+        assert m["nearest_count_at_0.70"] == 0
+        assert m["nearest_precision_at_0.70"] is None
+        assert m["nearest_recall_at_0.70"] == 0.0
