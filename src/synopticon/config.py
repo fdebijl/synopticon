@@ -728,6 +728,24 @@ class ClusteringConfig(BaseModel):
 
 
 class CrossrefConfig(BaseModel):
+    flag_identity_disagreements: bool = Field(
+        default=False,
+        title="Flag Existing Identity Disagreements",
+        description="Show likely wrong existing identity labels in the static review report.",
+        json_schema_extra={
+            "details": (
+                "Run Group faces, then generate the report. The check compares a clear, "
+                "front-facing match against other photos tagged with the same person. "
+                "It requires a consistent group from at least four separate days within "
+                "a year of the photo, including one within 90 days. A cosine similarity "
+                "above 0.25 to any reliable reference rules out a flag. Two unlabelled "
+                "faces on separate days in the same group must also match each other "
+                "and the face in question. Findings are read-only and omit faces already "
+                "proposed for reassignment."
+            )
+        },
+    )
+
     majority: float = Field(
         default=0.60,
         title="Majority Fraction",
